@@ -23,7 +23,7 @@ if [ -z "$TAG" ]; then
 	if [ "$UBUNTU_VERSION" == "Ubuntu 22.04 LTS" ]; then
 		# This machine is running Ubuntu 22.04, which is supported by
 		# Mail-in-a-Box versions 60 and later.
-		TAG=v77
+		TAG=main
 	elif [ "$UBUNTU_VERSION" == "Ubuntu 18.04 LTS" ]; then
 		# This machine is running Ubuntu 18.04, which is supported by
 		# Mail-in-a-Box versions 0.40 through 5x.
@@ -60,7 +60,7 @@ if [ ! -d "$HOME/mailinabox" ]; then
 	fi
 
 	if [ "$SOURCE" == "" ]; then
-		SOURCE=https://github.com/mail-in-a-box/mailinabox
+		SOURCE=https://github.com/thekingziga/mailinabox.git
 	fi
 
 	echo "Downloading Mail-in-a-Box $TAG. . ."
@@ -76,16 +76,27 @@ fi
 # Change directory to it.
 cd "$HOME/mailinabox" || exit
 
-# Update it.
-if [ "$TAG" != "$(git describe --always)" ]; then
-	echo "Updating Mail-in-a-Box to $TAG . . ."
-	git fetch --depth 1 --force --prune origin tag "$TAG"
-	if ! git checkout -q "$TAG"; then
-		echo "Update failed. Did you modify something in $PWD?"
-		exit 1
-	fi
-	echo
+# If origin points to upstream or another fork, update origin to our custom repository
+CURRENT_REMOTE=$(git config --get remote.origin.url || true)
+if [[ "$CURRENT_REMOTE" != *"/thekingziga/mailinabox"* ]]; then
+	echo "Switching git origin remote to $SOURCE..."
+	git remote set-url origin "$SOURCE"
+	git remote add upstream https://github.com/mail-in-a-box/mailinabox.git 2>/dev/null || true
 fi
+
+# Update repository to requested TAG or branch
+echo "Updating Mail-in-a-Box from $SOURCE ($TAG) . . ."
+if git ls-remote --exit-code --heads origin "$TAG" >/dev/null 2>&1; then
+	git fetch --depth 1 --force --prune origin "$TAG"
+	git checkout -q -B "$TAG" "origin/$TAG"
+elif git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
+	git fetch --depth 1 --force --prune origin tag "$TAG"
+	git checkout -q "$TAG"
+else
+	git fetch --depth 1 --force --prune origin
+	git checkout -q "$TAG"
+fi
+echo
 
 # Start setup script.
 setup/start.sh

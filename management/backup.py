@@ -523,9 +523,11 @@ def list_target_files(config):
 					endpoint_url=f'https://{target.hostname}', \
 					aws_access_key_id=config['target_user'], \
 					aws_secret_access_key=config['target_pass'])
-			response = s3.list_objects_v2(Bucket=bucket, Prefix=path)
-			bucket_objects = response.get('Contents', [])
-			backup_list = [(key['Key'][len(path):], key['Size']) for key in bucket_objects]
+			paginator = s3.get_paginator('list_objects_v2')
+			backup_list = []
+			for page in paginator.paginate(Bucket=bucket, Prefix=path):
+				for key in page.get('Contents', []):
+					backup_list.append((key['Key'][len(path):], key['Size']))
 		except ClientError as e:
 			raise ValueError(e)
 		return backup_list

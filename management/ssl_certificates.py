@@ -169,6 +169,52 @@ def get_domain_ssl_files(domain, ssl_certificates, env, allow_missing_cert=False
 
 # PROVISIONING CERTIFICATES FROM LETSENCRYPT
 
+def get_ssl_settings(env):
+	import rtyaml
+	fn = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_settings.yaml')
+	if not os.path.exists(fn):
+		return {
+			"default_provider": "cloudflare",
+			"cloudflare_api_token": "",
+			"cloudflare_email": "",
+			"cloudflare_api_key": "",
+			"domains": {}
+		}
+	try:
+		with open(fn, encoding="utf-8") as f:
+			cfg = rtyaml.load(f)
+			if not isinstance(cfg, dict):
+				cfg = {}
+	except Exception:
+		cfg = {}
+	cfg.setdefault("default_provider", "cloudflare")
+	cfg.setdefault("cloudflare_api_token", "")
+	cfg.setdefault("cloudflare_email", "")
+	cfg.setdefault("cloudflare_api_key", "")
+	cfg.setdefault("domains", {})
+	return cfg
+
+def save_ssl_settings(settings, env):
+	import rtyaml
+	fn = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_settings.yaml')
+	os.makedirs(os.path.dirname(fn), exist_ok=True)
+	with open(fn, "w", encoding="utf-8") as f:
+		rtyaml.dump(settings, f)
+
+	cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
+	token = settings.get("cloudflare_api_token", "").strip()
+	email = settings.get("cloudflare_email", "").strip()
+	key = settings.get("cloudflare_api_key", "").strip()
+
+	if token:
+		with open(cf_ini, "w", encoding="utf-8") as f:
+			f.write(f"dns_cloudflare_api_token = {token}\n")
+		os.chmod(cf_ini, 0o600)
+	elif email and key:
+		with open(cf_ini, "w", encoding="utf-8") as f:
+			f.write(f"dns_cloudflare_email = {email}\ndns_cloudflare_api_key = {key}\n")
+		os.chmod(cf_ini, 0o600)
+
 def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True):
 	# Get a set of domain names that we can provision certificates for
 	# using certbot. We start with domains that the box is serving web
@@ -180,6 +226,10 @@ def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True
 
 	from web_update import get_web_domains
 	from status_checks import query_dns, normalize_ip
+
+	ssl_settings = get_ssl_settings(env)
+	cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
+	cf_configured = os.path.exists(cf_ini) or bool(ssl_settings.get("cloudflare_api_token")) or bool(ssl_settings.get("cloudflare_email") and ssl_settings.get("cloudflare_api_key"))
 
 	existing_certs = get_ssl_certificates(env)
 
@@ -194,17 +244,22 @@ def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True
 		if limit_domains and domain not in limit_domains:
 			continue
 
-		# Check that there isn't an explicit A/AAAA record.
-		if domain not in actual_web_domains:
-			domains_cant_provision[domain] = "The domain has a custom DNS A/AAAA record that points the domain elsewhere, so there is no point to installing a TLS certificate here and we could not automatically provision one anyway because provisioning requires access to the website (which isn't here)."
+		provider = ssl_settings.get("domains", {}).get(domain, {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
 
-		# Check that the DNS resolves to here.
+		if provider == "manual":
+			domains_cant_provision[domain] = "Automatic TLS certificate provisioning is disabled for this domain (set to manual)."
+			continue
+
+		if provider == "cloudflare":
+			if not cf_configured:
+				domains_cant_provision[domain] = "Cloudflare API credentials have not been configured in the TLS settings."
+				continue
 		else:
+			# HTTP-01 webroot challenge validation checks
+			if domain not in actual_web_domains:
+				domains_cant_provision[domain] = "The domain has a custom DNS A/AAAA record that points the domain elsewhere, so there is no point to installing a TLS certificate here and we could not automatically provision one anyway because provisioning requires access to the website (which isn't here)."
+				continue
 
-			# Does the domain resolve to this machine in public DNS? If not,
-			# we can't do domain control validation. For IPv6 is configured,
-			# make sure both IPv4 and IPv6 are correct because we don't know
-			# how Let's Encrypt will connect.
 			bad_dns = []
 			for rtype, value in [("A", env["PUBLIC_IP"]), ("AAAA", env.get("PUBLIC_IPV6"))]:
 				if not value: continue # IPv6 is not configured
@@ -216,28 +271,28 @@ def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True
 				domains_cant_provision[domain] = "The domain name does not resolve to this machine: " \
 					+ (", ".join(bad_dns)) \
 					+ "."
+				continue
 
-			else:
-				# DNS is all good.
+		# Check for existing good certificate
+		existing_cert = get_domain_ssl_files(domain, existing_certs, env, use_main_cert=False, allow_missing_cert=True)
+		if existing_cert:
+			existing_cert_check = check_certificate(domain, existing_cert['certificate'], existing_cert['private-key'],
+				warn_if_expiring_soon=14)
+			if existing_cert_check[0] == "OK":
+				if show_valid_certs:
+					domains_cant_provision[domain] = "The domain has a valid certificate already. ({} Certificate: {}, private key {})".format(
+						existing_cert_check[1],
+						existing_cert['certificate'],
+						existing_cert['private-key'])
+				continue
 
-				# Check for a good existing cert.
-				existing_cert = get_domain_ssl_files(domain, existing_certs, env, use_main_cert=False, allow_missing_cert=True)
-				if existing_cert:
-					existing_cert_check = check_certificate(domain, existing_cert['certificate'], existing_cert['private-key'],
-						warn_if_expiring_soon=14)
-					if existing_cert_check[0] == "OK":
-						if show_valid_certs:
-							domains_cant_provision[domain] = "The domain has a valid certificate already. ({} Certificate: {}, private key {})".format(
-								existing_cert_check[1],
-								existing_cert['certificate'],
-								existing_cert['private-key'])
-						continue
-
-				domains_to_provision.add(domain)
+		domains_to_provision.add(domain)
 
 	return (domains_to_provision, domains_cant_provision)
 
 def provision_certificates(env, limit_domains):
+	ssl_settings = get_ssl_settings(env)
+
 	# What domains should we provision certificates for? And what
 	# errors prevent provisioning for other domains.
 	domains, domains_cant_provision = get_certificates_to_provision(env, limit_domains=limit_domains)
@@ -251,45 +306,32 @@ def provision_certificates(env, limit_domains):
 			"result": "skipped",
 		})
 
-	# Break into groups by DNS zone: Group every domain with its parent domain, if
-	# its parent domain is in the list of domains to request a certificate for.
-	# Start with the zones so that if the zone doesn't need a certificate itself,
-	# its children will still be grouped together. Sort the provision domains to
-	# put parents ahead of children.
-	# Since Let's Encrypt requests are limited to 100 domains at a time,
-	# we'll create a list of lists of domains where the inner lists have
-	# at most 100 items. By sorting we also get the DNS zone domain as the first
-	# entry in each list (unless we overflow beyond 100) which ends up as the
-	# primary domain listed in each certificate.
+	# Break into groups by DNS zone and provider: Group domains by parent domain and provider
 	from dns_update import get_dns_zones
 	certs = { }
 	for zone, _zonefile in get_dns_zones(env):
-		certs[zone] = [[]]
+		for prov in ('cloudflare', 'http'):
+			certs[(zone, prov)] = [[]]
+
 	for domain in sort_domains(domains, env):
-		# Does the domain end with any domain we've seen so far.
-		for parent in certs:
-			if domain.endswith("." + parent):
-				# Add this to the parent's list of domains.
-				# Start a new group if the list already has
-				# 100 items.
-				if len(certs[parent][-1]) == 100:
-					certs[parent].append([])
-				certs[parent][-1].append(domain)
+		prov = ssl_settings.get("domains", {}).get(domain, {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
+		if prov not in ('cloudflare', 'http'):
+			prov = 'cloudflare'
+
+		for (parent, parent_prov) in certs:
+			if parent_prov == prov and domain.endswith("." + parent):
+				if len(certs[(parent, prov)][-1]) == 100:
+					certs[(parent, prov)].append([])
+				certs[(parent, prov)][-1].append(domain)
 				break
 		else:
-			# This domain is not a child of any domain we've seen yet, so
-			# start a new group. This shouldn't happen since every zone
-			# was already added.
-			certs[domain] = [[domain]]
+			certs[(domain, prov)] = [[domain]]
 
-	# Flatten to a list of lists of domains (from a mapping). Remove empty
-	# lists (zones with no domains that need certs).
+	# Flatten to a list of lists of domains
 	certs = functools.reduce(operator.iadd, certs.values(), [])
 	certs = [_ for _ in certs if len(_) > 0]
 
 	# Prepare to provision.
-
-	# Where should we put our Let's Encrypt account info and state cache.
 	account_path = os.path.join(env['STORAGE_ROOT'], 'ssl/lets_encrypt')
 	if not os.path.exists(account_path):
 		os.mkdir(account_path)
@@ -301,20 +343,9 @@ def provision_certificates(env, limit_domains):
 			"log": [],
 		})
 		try:
-			# Create a CSR file for our master private key so that certbot
-			# uses our private key.
+			provider = ssl_settings.get("domains", {}).get(domain_list[0], {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
 			key_file = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_private_key.pem')
 			with tempfile.NamedTemporaryFile() as csr_file:
-				# We could use openssl, but certbot requires
-				# that the CN domain and SAN domains match
-				# the domain list passed to certbot, and adding
-				# SAN domains openssl req is ridiculously complicated.
-				# subprocess.check_output([
-				# 	"openssl", "req", "-new",
-				# 	"-key", key_file,
-				# 	"-out", csr_file.name,
-				# 	"-subj", "/CN=" + domain_list[0],
-				# 	"-sha256" ])
 				from cryptography import x509
 				from cryptography.hazmat.backends import default_backend
 				from cryptography.hazmat.primitives.serialization import Encoding
@@ -335,25 +366,39 @@ def provision_certificates(env, limit_domains):
 				os.makedirs(webroot, exist_ok=True)
 				with tempfile.TemporaryDirectory() as d:
 					cert_file = os.path.join(d, 'cert_and_chain.pem')
-					print("Provisioning TLS certificates for " + ", ".join(domain_list) + ".")
-					certbotret = subprocess.check_output([
-						"certbot",
-						"certonly",
-						#"-v", # just enough to see ACME errors
-						"--non-interactive", # will fail if user hasn't registered during Mail-in-a-Box setup
+					print("Provisioning TLS certificates for " + ", ".join(domain_list) + f" via {provider}.")
 
-						"-d", ",".join(domain_list), # first will be main domain
+					if provider == "cloudflare":
+						cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
+						certbot_cmd = [
+							"certbot",
+							"certonly",
+							"--non-interactive",
+							"--dns-cloudflare",
+							"--dns-cloudflare-credentials", cf_ini,
+							"--dns-cloudflare-propagation-seconds", "20",
+							"-d", ",".join(domain_list),
+							"--csr", csr_file.name,
+							"--cert-path", os.path.join(d, 'cert'),
+							"--chain-path", os.path.join(d, 'chain'),
+							"--fullchain-path", cert_file,
+							"--config-dir", account_path,
+						]
+					else:
+						certbot_cmd = [
+							"certbot",
+							"certonly",
+							"--non-interactive",
+							"-d", ",".join(domain_list),
+							"--csr", csr_file.name,
+							"--cert-path", os.path.join(d, 'cert'),
+							"--chain-path", os.path.join(d, 'chain'),
+							"--fullchain-path", cert_file,
+							"--webroot", "--webroot-path", webroot,
+							"--config-dir", account_path,
+						]
 
-						"--csr", csr_file.name, # use our private key; unfortunately this doesn't work with auto-renew so we need to save cert manually
-						"--cert-path", os.path.join(d, 'cert'), # we only use the full chain
-						"--chain-path", os.path.join(d, 'chain'), # we only use the full chain
-						"--fullchain-path", cert_file,
-
-						"--webroot", "--webroot-path", webroot,
-
-						"--config-dir", account_path,
-						#"--staging",
-					], stderr=subprocess.STDOUT).decode("utf8")
+					certbotret = subprocess.check_output(certbot_cmd, stderr=subprocess.STDOUT).decode("utf8")
 					install_cert_copy_file(cert_file, env)
 
 			ret[-1]["log"].append(certbotret)

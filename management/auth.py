@@ -35,7 +35,7 @@ class AuthService:
 
 		def parse_http_authorization_basic(header):
 			def decode(s):
-				return base64.b64decode(s.encode('ascii')).decode('ascii')
+				return base64.b64decode(s.encode('ascii')).decode('utf-8')
 			if " " not in header:
 				return None, None
 			scheme, credentials = header.split(maxsplit=1)

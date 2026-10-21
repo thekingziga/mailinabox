@@ -21,14 +21,54 @@
 <div id="ssl_provision_result"></div>
 </div>
 
-<h3>Certificate status</h3>
+<h3>Automated Provisioning &amp; Cloudflare Settings</h3>
 
-<p style="margin-top: 1.5em">Certificates expire after a period of time. All certificates will be automatically renewed through <a href="https://letsencrypt.org/" target="_blank">Let&rsquo;s Encrypt</a> 14 days prior to expiration.</p>
+<p>Choose your default provisioning provider and enter your Cloudflare API credentials. DNS-01 challenge allows obtaining SSL certificates even if domains are proxied through Cloudflare (orange-cloud) or behind firewalls.</p>
+
+<div class="panel panel-default" style="max-width: 52em;">
+  <div class="panel-body">
+    <div class="form-group">
+      <label for="ssl_default_provider">Default Provisioning Method</label>
+      <select id="ssl_default_provider" class="form-control" style="width: auto;">
+        <option value="cloudflare">Cloudflare DNS API (DNS-01 ACME)</option>
+        <option value="http">Standard Let's Encrypt (HTTP-01 Webroot)</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="ssl_cf_token">Cloudflare API Token (Recommended)</label>
+      <input type="password" id="ssl_cf_token" class="form-control" placeholder="Enter Cloudflare API token with Zone:DNS:Edit and Zone:Read permissions" autocomplete="off">
+      <p class="help-block small">Create an API Token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank">Cloudflare Dashboard &rarr; API Tokens</a> using the <em>Edit zone DNS</em> template.</p>
+    </div>
+
+    <div class="collapse" id="ssl_advanced_cf">
+      <div class="form-group">
+        <label for="ssl_cf_email">Cloudflare Account Email (Legacy Global Key)</label>
+        <input type="email" id="ssl_cf_email" class="form-control" placeholder="Cloudflare login email" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label for="ssl_cf_key">Cloudflare Global API Key (Legacy)</label>
+        <input type="password" id="ssl_cf_key" class="form-control" placeholder="Global API Key" autocomplete="off">
+      </div>
+    </div>
+    <a href="#ssl_advanced_cf" data-toggle="collapse" class="btn btn-link btn-xs" style="padding-left: 0; margin-bottom: 12px; display: inline-block;">Show/Hide Legacy Global API Key options</a>
+
+    <div>
+      <button class="btn btn-primary" onclick="save_ssl_settings(); return false;">Save Provisioning Settings</button>
+      <span id="ssl_settings_saved" style="margin-left: 15px; font-weight: bold; color: #3c763d; display: none;">Settings saved!</span>
+    </div>
+  </div>
+</div>
+
+<h3>Certificate status &amp; Per-Domain Setup</h3>
+
+<p style="margin-top: 1.5em">Certificates expire after a period of time. All certificates will be automatically renewed 14 days prior to expiration according to the provisioning method configured per domain.</p>
 
 <table id="ssl_domains" class="table" style="margin-bottom: 2em; width: auto; display: none">
   <thead>
     <tr>
       <th scope="col">Domain</th>
+      <th scope="col">Provisioning Method</th>
       <th scope="col">Certificate Status</th>
       <th scope="col">Actions</th>
     </tr>
@@ -94,6 +134,21 @@ function show_tls(keep_provisioning_shown) {
       if (res.can_provision.length > 0)
           $('#ssl_provision_p span').text(res.can_provision.join(", "));
 
+      if (res.settings) {
+        $('#ssl_default_provider').val(res.settings.default_provider || 'cloudflare');
+        if (res.settings.has_token) {
+          $('#ssl_cf_token').attr('placeholder', 'Configured (' + res.settings.cloudflare_api_token + ')');
+        } else {
+          $('#ssl_cf_token').attr('placeholder', 'Enter Cloudflare API token');
+        }
+        if (res.settings.cloudflare_email) {
+          $('#ssl_cf_email').val(res.settings.cloudflare_email);
+        }
+        if (res.settings.has_key) {
+          $('#ssl_cf_key').attr('placeholder', 'Configured (' + res.settings.cloudflare_api_key + ')');
+        }
+      }
+
       // certificate status
       var domains = res.status;
       var tb = $('#ssl_domains tbody');
@@ -101,11 +156,25 @@ function show_tls(keep_provisioning_shown) {
       $('#ssldomain').html('<option value="">(select)</option>');
       $('#ssl_domains').show();
       for (var i = 0; i < domains.length; i++) {
-        var row = $("<tr><th scope='row' class='domain'><a href=''></a></th><td class='status'></td> <td class='actions'><a href='#' onclick='return ssl_install(this);' class='btn btn-xs'>Install Certificate</a></td></tr>");
+        var row = $("<tr><th scope='row' class='domain'><a href=''></a></th><td class='provider'></td><td class='status'></td> <td class='actions'><a href='#' onclick='return ssl_install(this);' class='btn btn-xs'>Install Certificate</a></td></tr>");
         tb.append(row);
         row.attr('data-domain', domains[i].domain);
         row.find('.domain a').text(domains[i].domain);
         row.find('.domain a').attr('href', 'https://' + domains[i].domain);
+
+        var pSelect = $("<select class='form-control input-sm domain-provider' style='width:auto' onchange='save_ssl_settings()'>" +
+          "<option value='default'>Default (System)</option>" +
+          "<option value='cloudflare'>Cloudflare DNS</option>" +
+          "<option value='http'>HTTP-01 Webroot</option>" +
+          "<option value='manual'>Manual (Disabled)</option>" +
+          "</select>");
+        var currentProv = "default";
+        if (res.settings && res.settings.domains && res.settings.domains[domains[i].domain] && res.settings.domains[domains[i].domain].provider) {
+          currentProv = res.settings.domains[domains[i].domain].provider;
+        }
+        pSelect.val(currentProv);
+        row.find('.provider').append(pSelect);
+
         if (domains[i].status == "not-applicable") {
           domains[i].status = "muted"; // text-muted css class
           row.find('.actions a').remove(); // no actions applicable
@@ -121,6 +190,40 @@ function show_tls(keep_provisioning_shown) {
         $('#ssldomain').append($('<option>').text(domains[i].domain));
       }
     });
+}
+
+function save_ssl_settings() {
+  var perDomain = {};
+  $('#ssl_domains tbody tr').each(function() {
+    var dom = $(this).attr('data-domain');
+    var p = $(this).find('.domain-provider').val();
+    if (dom && p && p !== 'default') {
+      perDomain[dom] = { provider: p };
+    }
+  });
+
+  var postData = {
+    default_provider: $('#ssl_default_provider').val(),
+    domains_json: JSON.stringify(perDomain)
+  };
+
+  var token = $('#ssl_cf_token').val().trim();
+  if (token) postData.cloudflare_api_token = token;
+
+  var email = $('#ssl_cf_email').val().trim();
+  if (email) postData.cloudflare_email = email;
+
+  var key = $('#ssl_cf_key').val().trim();
+  if (key) postData.cloudflare_api_key = key;
+
+  api(
+    "/ssl/settings",
+    "POST",
+    postData,
+    function(res) {
+      $('#ssl_settings_saved').stop(true, true).show().delay(2500).fadeOut();
+    }
+  );
 }
 
 function ssl_install(elem) {

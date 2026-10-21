@@ -174,8 +174,7 @@ def logout():
 		app.logger.info("%s logged out", email)
 	except ValueError:
 		pass
-	finally:
-		return json_response({ "status": "ok" })
+	return json_response({ "status": "ok" })
 
 # MAIL
 
@@ -426,11 +425,12 @@ def dns_get_zonefile(zone):
 @app.route('/ssl/status')
 @authorized_personnel_only
 def ssl_get_status():
-	from ssl_certificates import get_certificates_to_provision
+	from ssl_certificates import get_certificates_to_provision, get_ssl_settings
 	from web_update import get_web_domains_info, get_web_domains
 
 	# What domains can we provision certificates for? What unexpected problems do we have?
 	provision, cant_provision = get_certificates_to_provision(env, show_valid_certs=False)
+	settings = get_ssl_settings(env)
 
 	# What's the current status of TLS certificates on all of the domain?
 	domains_status = get_web_domains_info(env)
@@ -438,7 +438,8 @@ def ssl_get_status():
 		{
 			"domain": d["domain"],
 			"status": d["ssl_certificate"][0],
-			"text": d["ssl_certificate"][1] + (" " + cant_provision[d["domain"]] if d["domain"] in cant_provision else "")
+			"text": d["ssl_certificate"][1] + (" " + cant_provision[d["domain"]] if d["domain"] in cant_provision else ""),
+			"provider": settings.get("domains", {}).get(d["domain"], {}).get("provider") or settings.get("default_provider", "cloudflare")
 		} for d in domains_status ]
 
 	# Warn the user about domain names not hosted here because of other settings.
@@ -447,12 +448,75 @@ def ssl_get_status():
 			"domain": domain,
 			"status": "not-applicable",
 			"text": "The domain's website is hosted elsewhere.",
+			"provider": settings.get("domains", {}).get(domain, {}).get("provider") or settings.get("default_provider", "cloudflare")
 		})
+
+	masked_settings = dict(settings)
+	token = masked_settings.get("cloudflare_api_token", "")
+	key = masked_settings.get("cloudflare_api_key", "")
+	masked_settings["has_token"] = bool(token)
+	masked_settings["has_key"] = bool(key)
+	if token:
+		masked_settings["cloudflare_api_token"] = "••••••••" + token[-4:] if len(token) > 4 else "••••••••"
+	if key:
+		masked_settings["cloudflare_api_key"] = "••••••••" + key[-4:] if len(key) > 4 else "••••••••"
 
 	return json_response({
 		"can_provision": utils.sort_domains(provision, env),
 		"status": domains_status,
+		"settings": masked_settings,
 	})
+
+@app.route('/ssl/settings', methods=['GET', 'POST'])
+@authorized_personnel_only
+def ssl_settings_api():
+	from ssl_certificates import get_ssl_settings, save_ssl_settings
+	if request.method == "POST":
+		data = request.form.to_dict()
+		current = get_ssl_settings(env)
+
+		if "default_provider" in data:
+			current["default_provider"] = data["default_provider"]
+
+		token = data.get("cloudflare_api_token", "")
+		if token and not token.startswith("••••"):
+			current["cloudflare_api_token"] = token.strip()
+		elif "clear_token" in data and data["clear_token"] == "1":
+			current["cloudflare_api_token"] = ""
+
+		if "cloudflare_email" in data:
+			current["cloudflare_email"] = data["cloudflare_email"].strip()
+
+		key = data.get("cloudflare_api_key", "")
+		if key and not key.startswith("••••"):
+			current["cloudflare_api_key"] = key.strip()
+		elif "clear_key" in data and data["clear_key"] == "1":
+			current["cloudflare_api_key"] = ""
+
+		import json
+		if "domains_json" in data:
+			try:
+				domains_map = json.loads(data["domains_json"])
+				if isinstance(domains_map, dict):
+					current["domains"] = domains_map
+			except Exception:
+				pass
+
+		save_ssl_settings(current, env)
+		return json_response({ "status": "ok", "message": "TLS settings successfully saved." })
+
+	# GET
+	settings = get_ssl_settings(env)
+	masked = dict(settings)
+	token = masked.get("cloudflare_api_token", "")
+	key = masked.get("cloudflare_api_key", "")
+	masked["has_token"] = bool(token)
+	masked["has_key"] = bool(key)
+	if token:
+		masked["cloudflare_api_token"] = "••••••••" + token[-4:] if len(token) > 4 else "••••••••"
+	if key:
+		masked["cloudflare_api_key"] = "••••••••" + key[-4:] if len(key) > 4 else "••••••••"
+	return json_response(masked)
 
 @app.route('/ssl/csr/<domain>', methods=['POST'])
 @authorized_personnel_only

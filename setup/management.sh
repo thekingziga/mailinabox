@@ -13,8 +13,10 @@ echo "Installing Mail-in-a-Box system management daemon..."
 # install via pip from the system-installed packages.
 #
 # certbot installs EFF's certbot which we use to
-# provision free TLS certificates.
-apt_install duplicity python3-pip virtualenv certbot rsync
+# provision free TLS certificates. python3-certbot-dns-cloudflare provides
+# Cloudflare DNS API automation.
+# python3-gnupg is required by duplicity on Ubuntu 22.04.
+apt_install duplicity python3-gnupg python3-pip virtualenv certbot python3-certbot-dns-cloudflare rsync
 
 # b2sdk is used for backblaze backups.
 # boto3 is used for amazon aws backups.
