@@ -1,6 +1,53 @@
 CHANGELOG
 =========
 
+> **Note:** This repository is an unofficial fork of [Mail-in-a-Box](https://github.com/mail-in-a-box/mailinabox).
+> Fork-specific changes are listed below, followed by the full upstream release history.
+
+TheKingZiga Fork — v78 Enhanced (November 2026)
+-----------------------------------------------
+
+Based on official Mail-in-a-Box **v78** (plus upstream commit `b71c2e1` fixing IPv6 Spamhaus nibble-reversed lookups).
+
+Control Panel & Navigation:
+* Modernized Admin UI with Dark/Light mode toggle, cleaner spacing, and a dedicated Security navigation menu.
+* Real browser URLs (`/admin/dashboard`, `/admin/status`, `/admin/tls`, `/admin/backups`, `/admin/users`, `/admin/aliases`, `/admin/dns/external`, `/admin/dns/custom`, `/admin/mfa`, `/admin/sync`, `/admin/web`) with backwards-compatible hash routing.
+* Live Dashboard (`/admin`) with CPU, RAM, Disk, Swap, Uptime, Mail Traffic, Mail Queue, Backup status, and Quick Navigation.
+* In-memory caching for faster admin page loads and status checks.
+* Restyled Aliases, Users, Custom DNS, External DNS (full bordered grid + per-row Copy button), Web, and Sync Guide pages.
+* Dynamic navbar DNS provider label reflecting the active default ACME DNS provider.
+
+In-Admin Web Updater & Upstream Tracking:
+* Added Nextcloud-style System Updater on the Dashboard with **Quick Update (~2s)** (for UI/Python changes) and **Full System Upgrade** (detached systemd unit with live log viewer).
+* Updated `setup/bootstrap.sh` to point to this fork, automatically back up dirty local changes to `/root/mailinabox-local-changes-*.patch` (mode 600), and handle shallow/single-tag clones cleanly.
+* Added upstream release watcher workflow template (`tools/upstream-watch.yml`) and version tracking in System Status Checks.
+
+TLS / ACME Certificates:
+* Multi-provider DNS-01 and HTTP-01 configuration directly in `/admin/tls` (Cloudflare, Route53, DigitalOcean, Google Cloud, Hetzner, Porkbun, Namecheap, Linode, OVH, GoDaddy, Domenca, Neoserv, Hitrost).
+* Per-provider credential storage, live credential testing, configurable DNS propagation delay, and non-blocking certificate provisioning.
+* Fixed Python `cryptography` deprecation warnings for `not_valid_before` / `not_valid_after`.
+
+DNS & Status Checks:
+* Added **External DNS Mode** and **External DNSSEC Mode** toggles to cleanly support external DNS providers (e.g. Cloudflare) without false-positive `nsd4` or DNSSEC errors.
+* Added 1-click **Cloudflare-compatible BIND (`.txt`)** export and raw BIND (`.zone`) downloads on `/admin/dns/external`.
+
+Contacts & Calendar (Radicale replaces Nextcloud):
+* Replaced Nextcloud with lightweight **Radicale** (CalDAV/CardDAV) authenticated natively via Dovecot IMAP.
+* Automatically initializes default `contacts` and `calendar` collections for existing mail users on setup and via 1-click button in `/admin/sync`.
+* Added built-in `.vcf` (Contacts) and `.ics` (Calendar) uploader/importer in `/admin/sync`.
+* Fixed `/.well-known/caldav` and `/.well-known/carddav` to use RFC 6764 `301 permanent` redirects.
+
+Monitoring, Backups & Security:
+* Removed Munin (replaced by built-in Dashboard metrics).
+* Added **SMB / CIFS** backup target and **multi-target backup** support (run multiple backup destinations simultaneously).
+* Added low-CPU on-demand direct backup archive download from the browser.
+* Added **Passkeys (WebAuthn / FIDO2)** login and management alongside TOTP 2FA.
+
+---
+
+Upstream Mail-in-a-Box Releases
+===============================
+
 Version 78 (October 22, 2026)
 -----------------------------
 
