@@ -17,7 +17,7 @@
 
 ## What's Different in This Fork
 
-This fork tracks official Mail-in-a-Box releases (currently based on **v78** + upstream IPv6 Spamhaus fix) while modernizing the control panel, trimming heavy services, and adding practical features for homelabs, reverse proxies, and external DNS setups:
+This fork tracks official Mail-in-a-Box releases (currently based on **v78**) while modernizing the control panel, trimming heavy services, and adding practical features for homelabs, reverse proxies, and external DNS setups:
 
 | Area | Official Mail-in-a-Box | This Fork (`thekingziga/mailinabox`) |
 | --- | --- | --- |
