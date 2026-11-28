@@ -1,0 +1,89 @@
+name: Watch Official Mail-in-a-Box Releases
+
+on:
+  schedule:
+    # Run daily at 08:00 UTC
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream tags
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git remote add upstream https://github.com/mail-in-a-box/mailinabox.git
+          git fetch upstream --tags
+
+          LATEST_UPSTREAM=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+          MERGED_UPSTREAM=$(git tag --merged HEAD -l 'v*' --sort=-v:refname | head -n 1)
+
+          echo "latest=$LATEST_UPSTREAM" >> "$GITHUB_OUTPUT"
+          echo "merged=$MERGED_UPSTREAM" >> "$GITHUB_OUTPUT"
+
+          if [ "$LATEST_UPSTREAM" != "$MERGED_UPSTREAM" ] && [ -n "$LATEST_UPSTREAM" ]; then
+            echo "update_available=true" >> "$GITHUB_OUTPUT"
+            CHANGELOG=$(git log --oneline "${MERGED_UPSTREAM}..${LATEST_UPSTREAM}" 2>/dev/null | head -n 30 || true)
+            {
+              echo "changelog<<EOF"
+              echo "$CHANGELOG"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "update_available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open GitHub Issue for new upstream release
+        if: steps.check.outputs.update_available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.check.outputs.latest }}
+          MERGED: ${{ steps.check.outputs.merged }}
+          CHANGELOG: ${{ steps.check.outputs.changelog }}
+        run: |
+          TITLE="Upstream Mail-in-a-Box release available: ${LATEST}"
+          EXISTING=$(gh issue list --state all --search "\"${TITLE}\" in:title" --json number --jq 'length')
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "Issue already exists for ${LATEST}, skipping."
+            exit 0
+          fi
+
+          BODY=$(cat <<EOF
+          A new official **Mail-in-a-Box** release is available upstream!
+
+          - **Latest Official Release:** \`${LATEST}\` ([release diff](https://github.com/mail-in-a-box/mailinabox/compare/${MERGED}...${LATEST}))
+          - **Current Fork Base:** \`${MERGED}\`
+
+          ### Commits in \`${MERGED}..${LATEST}\`
+          \`\`\`text
+          ${CHANGELOG}
+          \`\`\`
+
+          ### How to Merge Into This Fork
+          \`\`\`bash
+          git fetch upstream --tags
+          git merge ${LATEST}
+          # Resolve any conflicts carefully (preserve Cloudflare SSL, Radicale, Backups, Passkeys, Dashboard)
+          git push origin main
+          \`\`\`
+
+          Once pushed and tested, upgrade your server (after taking a Proxmox VM snapshot!):
+          \`\`\`bash
+          curl -s https://raw.githubusercontent.com/thekingziga/mailinabox/main/setup/bootstrap.sh | sudo bash
+          \`\`\`
+          EOF
+          )
+
+          gh issue create --title "$TITLE" --body "$BODY"

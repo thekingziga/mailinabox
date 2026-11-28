@@ -1,23 +1,26 @@
 #!/bin/bash
 # Radicale CalDAV and CardDAV Server
 # ----------------------------------
-# Replaces Nextcloud with lightweight Python Radicale service.
+# Replaces Nextcloud with lightweight Python Radicale service (v3.4+ native IMAP auth).
 
 source setup/functions.sh
 source /etc/mailinabox.conf
 
-echo "Configuring Radicale (CalDAV/CardDAV)..."
+echo "Configuring Radicale (CalDAV/CardDAV) and removing Nextcloud..."
 
-# Disable and clean up Nextcloud if previously installed
-if [ -f /etc/cron.d/mailinabox-nextcloud ]; then
-	rm -f /etc/cron.d/mailinabox-nextcloud
+# Safely remove Nextcloud runtime & scheduled jobs if previously installed
+# (never touches $STORAGE_ROOT/mail or user mailboxes)
+rm -f /etc/cron.d/mailinabox-nextcloud
+rm -f /etc/logrotate.d/nextcloud
+rm -rf /usr/local/lib/owncloud
+# Remove legacy Nextcloud data directory if present (user opted to drop Nextcloud)
+rm -rf "$STORAGE_ROOT/owncloud" "$STORAGE_ROOT/owncloud-backup"
+
+# Keep fail2ban happy if any legacy config references nextcloud.log
+if grep -rq "nextcloud.log" /etc/fail2ban/ 2>/dev/null; then
+	mkdir -p /var/log/mailinabox
+	touch /var/log/mailinabox/nextcloud-disabled.log
 fi
-if [ -f /etc/logrotate.d/nextcloud ]; then
-	rm -f /etc/logrotate.d/nextcloud
-fi
-# Disable fail2ban owncloud log monitoring if log doesn't exist
-mkdir -p "$STORAGE_ROOT/owncloud"
-touch "$STORAGE_ROOT/owncloud/nextcloud.log"
 
 # Install Python venv & dependencies for Radicale
 apt_install python3-venv python3-pip
@@ -29,11 +32,11 @@ if [ ! -d "$RADICALE_DIR/env" ]; then
 	python3 -m venv "$RADICALE_DIR/env"
 fi
 
-# Install / update Radicale and radicale-imap
+# Install / update Radicale 3.4+ (includes native built-in IMAP auth; no external radicale-imap needed)
 hide_output "$RADICALE_DIR/env/bin/pip" install --upgrade pip
-hide_output "$RADICALE_DIR/env/bin/pip" install --upgrade radicale radicale-imap passlib bcrypt
+hide_output "$RADICALE_DIR/env/bin/pip" install --upgrade "radicale>=3.4.1" passlib bcrypt
 
-# Ensure radicale user exists
+# Ensure radicale system user exists
 if ! id -u radicale >/dev/null 2>&1; then
 	useradd -r -s /bin/false -d /var/lib/radicale radicale
 fi
@@ -44,7 +47,7 @@ chown -R radicale:radicale "$STORAGE_ROOT/radicale"
 chmod 750 "$STORAGE_ROOT/radicale"
 chmod 750 "$STORAGE_ROOT/radicale/collections"
 
-# Configure Radicale
+# Configure Radicale with native IMAP auth against local Dovecot loopback (127.0.0.1:143)
 mkdir -p /etc/radicale
 
 cat > /etc/radicale/config <<EOF
@@ -54,17 +57,23 @@ max_connections = 50
 max_content_length = 50000000
 timeout = 30
 
+[encoding]
+request = utf-8
+stock = utf-8
+
 [storage]
 filesystem_folder = $STORAGE_ROOT/radicale/collections
 
 [auth]
-type = radicale_imap
-imap_host = 127.0.0.1
-imap_port = 143
-imap_secure = False
+type = imap
+imap_host = 127.0.0.1:143
+imap_security = none
 
 [rights]
 type = owner_only
+
+[web]
+type = internal
 EOF
 
 # Create Systemd service
@@ -82,6 +91,7 @@ Restart=on-failure
 RestartSec=3
 PrivateTmp=true
 ProtectSystem=full
+ReadWritePaths=$STORAGE_ROOT/radicale
 
 [Install]
 WantedBy=multi-user.target

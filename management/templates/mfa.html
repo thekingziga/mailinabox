@@ -1,243 +1,325 @@
 <style>
-    .twofactor #totp-setup,
-    .twofactor #disable-2fa,
-    .twofactor #output-2fa {
-        display: none;
-    }
-
-    .twofactor.loaded .loading-indicator {
-        display: none;
-    }
-
-    .twofactor.disabled #disable-2fa,
-    .twofactor.enabled #totp-setup {
-        display: none;
-    }
-
-    .twofactor.disabled #totp-setup,
-    .twofactor.enabled #disable-2fa {
-        display: block;
-    }
-
-    .twofactor #totp-setup-qr img {
-        display: block;
-        width: 256px;
-        max-width: 100%;
-        height: auto;
-    }
-
-    .twofactor #output-2fa.visible {
-        display: block;
-    }
+  .twofactor #totp-setup,
+  .twofactor #disable-2fa,
+  .twofactor #output-2fa {
+    display: none;
+  }
+  .twofactor.loaded .loading-indicator {
+    display: none;
+  }
+  .twofactor.disabled #disable-2fa,
+  .twofactor.enabled #totp-setup {
+    display: none;
+  }
+  .twofactor.disabled #totp-setup,
+  .twofactor.enabled #disable-2fa {
+    display: block;
+  }
+  .twofactor #totp-setup-qr img {
+    display: block;
+    width: 220px;
+    max-width: 100%;
+    height: auto;
+    background: #fff;
+    padding: 8px;
+    border-radius: 8px;
+  }
+  .twofactor #output-2fa.visible {
+    display: block;
+  }
 </style>
 
-<h2>Two-Factor Authentication</h2>
+<h2>Security: Passkeys &amp; Two-Factor Authentication</h2>
 
-<p>When two-factor authentication is enabled, you will be prompted to enter a six digit code from an
-authenticator app (usually on your phone) when you log into this control panel.</p>
+<p>Protect your Mail-in-a-Box Admin Control Panel with <strong>Passkeys (WebAuthn / FIDO2)</strong> — such as Windows Hello, Touch ID, YubiKey, Bitwarden, or 1Password — and/or a <strong>TOTP Authenticator App</strong>.</p>
 
-<div class="panel panel-danger">
-<div class="panel-heading">
-Enabling two-factor authentication does not protect access to your email
-</div>
-<div class="panel-body">
-Enabling two-factor authentication on this page only limits access to this control panel. Remember that most websites allow you to
-reset your password by checking your email, so anyone with access to your email can typically take over
-your other accounts. Additionally, if your email address or any alias that forwards to your email
-address is a typical domain control validation address (e.g admin@, administrator@, postmaster@, hostmaster@,
-webmaster@, abuse@), extra care should be taken to protect the account. <strong>Always use a strong password,
-and ensure every administrator account for this control panel does the same.</strong>
-</div>
+<div class="panel panel-warning">
+  <div class="panel-heading"><strong>Important Note</strong></div>
+  <div class="panel-body">
+    Passkeys and 2FA protect access to this <strong>Admin Control Panel</strong> only. IMAP/SMTP email clients still authenticate with your mailbox password, so always keep a strong password on administrator mailboxes.
+  </div>
 </div>
 
-<div class="twofactor">
-    <div class="loading-indicator">Loading...</div>
+<!-- PASSKEYS SECTION -->
+<div class="panel panel-primary">
+  <div class="panel-heading"><strong>Passkeys (WebAuthn / FIDO2) &mdash; Passwordless Sign-In</strong></div>
+  <div class="panel-body">
+    <p class="small text-muted">Register one or more passkeys to sign into this control panel directly with biometrics, a hardware security key, or your password manager.</p>
 
-    <form id="totp-setup">
-        <h3>Setup Instructions</h3>
-
-        <div class="form-group">
-            <p>1. Install <a href="https://freeotp.github.io/">FreeOTP</a> or <a href="https://www.pcworld.com/article/3225913/what-is-two-factor-authentication-and-which-2fa-apps-are-best.html">any
-            other two-factor authentication app</a> that supports TOTP.</p>
-        </div>
-
-        <div class="form-group">
-            <p style="margin-bottom: 0">2. Scan the QR code in the app or directly enter the secret into the app:</p>
-            <div id="totp-setup-qr"></div>
-        </div>
-
-        <div class="form-group">
-            <label for="totp-setup-label" style="font-weight: normal">3. Optionally, give your device a label so that you can remember what device you set it up on:</label>
-            <input type="text" id="totp-setup-label" class="form-control" placeholder="my phone" />
-        </div>
-
-        <div class="form-group">
-            <label for="totp-setup-token" style="font-weight: normal">4. Use the app to generate your first six-digit code and enter it here:</label>
-            <input type="text" id="totp-setup-token" class="form-control" placeholder="6-digit code" />
-        </div>
-
-        <input type="hidden" id="totp-setup-secret" />
-
-        <div class="form-group">
-            <p>When you click Enable Two-Factor Authentication, you will be logged out of the control panel and will have to log in
-            again, now using your two-factor authentication app.</p>
-            <button id="totp-setup-submit" disabled type="submit" class="btn">Enable Two-Factor Authentication</button>
-        </div>
-    </form>
-
-    <form id="disable-2fa">
-        <div class="form-group">
-            <p>Two-factor authentication is active for your account<span id="mfa-device-label"></span>.</p>
-            <p>You will have to log into the admin panel again after disabling two-factor authentication.</p>
-        </div>
-        <div class="form-group">
-            <button type="submit" class="btn btn-danger">Disable Two-Factor Authentication</button>
-        </div>
-    </form>
-
-    <div id="output-2fa" class="panel panel-danger">
-        <div class="panel-body"></div>
+    <div id="passkey-unsupported" class="alert alert-warning" style="display: none;">
+      Your browser does not appear to support WebAuthn Passkeys (or this page is not served over HTTPS).
     </div>
+
+    <form id="passkey-add-form" class="form-inline" style="margin-bottom: 16px;" onsubmit="do_register_passkey(); return false;">
+      <div class="form-group">
+        <label for="passkey-label" class="sr-only">Passkey Name</label>
+        <input type="text" id="passkey-label" class="form-control" placeholder="Device label (e.g. Windows Hello, YubiKey)" style="min-width: 280px;">
+      </div>
+      <button type="submit" id="btn-add-passkey" class="btn btn-primary">
+        <span class="glyphicon glyphicon-plus"></span> Register New Passkey
+      </button>
+    </form>
+
+    <div id="passkey-msg" class="alert" style="display: none;"></div>
+
+    <table id="passkeys-table" class="table table-condensed" style="margin-bottom: 0;">
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Added</th>
+          <th>Sign Count</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td colspan="4" class="text-muted">Loading passkeys...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- TOTP SECTION -->
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Authenticator App (TOTP 6-Digit Code)</strong></div>
+  <div class="panel-body">
+    <div class="twofactor">
+      <div class="loading-indicator text-muted">Loading...</div>
+
+      <form id="totp-setup">
+        <div class="form-group">
+          <p>1. Open your authenticator app (FreeOTP, Bitwarden, Authy, Google/Microsoft Authenticator) and scan this QR code:</p>
+          <div id="totp-setup-qr"></div>
+        </div>
+        <div class="form-group" style="max-width: 360px;">
+          <label for="totp-setup-label" style="font-weight: normal">2. Device label (optional):</label>
+          <input type="text" id="totp-setup-label" class="form-control" placeholder="my phone" />
+        </div>
+        <div class="form-group" style="max-width: 360px;">
+          <label for="totp-setup-token" style="font-weight: normal">3. Enter the first 6-digit code:</label>
+          <input type="text" id="totp-setup-token" class="form-control" placeholder="6-digit code" autocomplete="off" />
+        </div>
+        <input type="hidden" id="totp-setup-secret" />
+        <div class="form-group">
+          <p class="small text-muted">Enabling TOTP will log you out so you can test signing back in with your code.</p>
+          <button id="totp-setup-submit" disabled type="submit" class="btn btn-primary">Enable TOTP 2FA</button>
+        </div>
+      </form>
+
+      <form id="disable-2fa">
+        <div class="form-group">
+          <p>TOTP two-factor authentication is <strong>active</strong> for your account<span id="mfa-device-label"></span>.</p>
+        </div>
+        <div class="form-group">
+          <button type="submit" class="btn btn-danger">Disable TOTP 2FA</button>
+        </div>
+      </form>
+
+      <div id="output-2fa" class="panel panel-danger" style="margin-top: 10px;">
+        <div class="panel-body"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
-    var el = {
-        disableForm: document.getElementById('disable-2fa'),
-        output: document.getElementById('output-2fa'),
-        totpSetupForm: document.getElementById('totp-setup'),
-        totpSetupToken: document.getElementById('totp-setup-token'),
-        totpSetupSecret: document.getElementById('totp-setup-secret'),
-        totpSetupLabel: document.getElementById('totp-setup-label'),
-        totpQr: document.getElementById('totp-setup-qr'),
-        totpSetupSubmit: document.querySelector('#totp-setup-submit'),
-        wrapper: document.querySelector('.twofactor')
+var el = {
+  disableForm: document.getElementById('disable-2fa'),
+  output: document.getElementById('output-2fa'),
+  totpSetupForm: document.getElementById('totp-setup'),
+  totpSetupToken: document.getElementById('totp-setup-token'),
+  totpSetupSecret: document.getElementById('totp-setup-secret'),
+  totpSetupLabel: document.getElementById('totp-setup-label'),
+  totpQr: document.getElementById('totp-setup-qr'),
+  totpSetupSubmit: document.querySelector('#totp-setup-submit'),
+  wrapper: document.querySelector('.twofactor')
+};
+
+function b64urlToBuf(b64url) {
+  var b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  var bin = atob(b64);
+  var arr = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr.buffer;
+}
+
+function bufToB64url(buf) {
+  var bytes = new Uint8Array(buf);
+  var str = '';
+  for (var i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function show_passkey_msg(kind, text) {
+  $('#passkey-msg').removeClass('alert-success alert-danger alert-info').addClass('alert-' + kind).text(text).show();
+}
+
+function load_passkeys() {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    $('#passkey-unsupported').show();
+    $('#passkey-add-form').hide();
+  } else {
+    $('#passkey-unsupported').hide();
+    $('#passkey-add-form').show();
+  }
+
+  api('/mfa/passkey/list', 'GET', {}, function(list) {
+    var $tb = $('#passkeys-table tbody');
+    $tb.empty();
+    if (!list || !list.length) {
+      $tb.append('<tr><td colspan="4" class="text-muted">No passkeys registered yet.</td></tr>');
+      return;
+    }
+    list.forEach(function(pk) {
+      var tr = $('<tr/>');
+      tr.append($('<td/>').text(pk.label || 'Passkey'));
+      tr.append($('<td/>').text(pk.created_at || ''));
+      tr.append($('<td/>').text(pk.sign_count));
+      var $btn = $('<button type="button" class="btn btn-xs btn-danger">Delete</button>').click(function() {
+        show_modal_confirm('Delete Passkey', 'Delete passkey "' + (pk.label || 'Passkey') + '"?', 'Delete', function() {
+          api('/mfa/passkey/delete', 'POST', { id: pk.id }, function() { load_passkeys(); });
+        });
+      });
+      tr.append($('<td/>').append($btn));
+      $tb.append(tr);
+    });
+  }, null, null, { quiet: true });
+}
+
+function do_register_passkey() {
+  $('#passkey-msg').hide();
+  var label = $('#passkey-label').val().trim() || 'Passkey';
+  $('#btn-add-passkey').prop('disabled', true);
+
+  api('/mfa/passkey/register/begin', 'POST', {}, function(res) {
+    var pubKey = res.options;
+    pubKey.challenge = b64urlToBuf(pubKey.challenge);
+    pubKey.user.id = b64urlToBuf(pubKey.user.id);
+    if (pubKey.excludeCredentials) {
+      pubKey.excludeCredentials = pubKey.excludeCredentials.map(function(c) {
+        return Object.assign({}, c, { id: b64urlToBuf(c.id) });
+      });
     }
 
-    function update_setup_disabled(evt) {
-        var val = evt.target.value.trim();
-
-        if (
-            typeof val !== 'string' ||
-            typeof el.totpSetupSecret.value !== 'string' ||
-            val.length !== 6 ||
-            el.totpSetupSecret.value.length !== 32 ||
-            !(/^\+?\d+$/.test(val))
-        ) {
-            el.totpSetupSubmit.setAttribute('disabled', '');
-        } else {
-            el.totpSetupSubmit.removeAttribute('disabled');
+    navigator.credentials.create({ publicKey: pubKey }).then(function(cred) {
+      var payload = {
+        id: cred.id,
+        rawId: bufToB64url(cred.rawId),
+        type: cred.type,
+        response: {
+          attestationObject: bufToB64url(cred.response.attestationObject),
+          clientDataJSON: bufToB64url(cred.response.clientDataJSON)
         }
-    }
+      };
+      api('/mfa/passkey/register/complete', 'POST', {
+        challenge_id: res.challenge_id,
+        label: label,
+        credential: JSON.stringify(payload)
+      }, function() {
+        $('#btn-add-passkey').prop('disabled', false);
+        $('#passkey-label').val('');
+        show_passkey_msg('success', 'Passkey "' + label + '" registered! You can now sign in with it on the login page.');
+        load_passkeys();
+      }, function(err) {
+        $('#btn-add-passkey').prop('disabled', false);
+        show_passkey_msg('danger', err || 'Passkey verification failed.');
+      });
+    }).catch(function(err) {
+      $('#btn-add-passkey').prop('disabled', false);
+      show_passkey_msg('danger', 'Passkey prompt cancelled or failed: ' + (err.message || err));
+    });
+  }, function(err) {
+    $('#btn-add-passkey').prop('disabled', false);
+    show_passkey_msg('danger', err || 'Failed to start passkey registration.');
+  });
+}
 
-    function render_totp_setup(provisioned_totp) {
-        var img = document.createElement('img');
-        img.src = "data:image/png;base64," + provisioned_totp.qr_code_base64;
-        img.alt = "QR code, scan this in your authenticator app"
+function update_setup_disabled(evt) {
+  var val = evt.target.value.trim();
+  if (typeof val !== 'string' || typeof el.totpSetupSecret.value !== 'string' || val.length !== 6 || el.totpSetupSecret.value.length !== 32 || !(/^\+?\d+$/.test(val))) {
+    el.totpSetupSubmit.setAttribute('disabled', '');
+  } else {
+    el.totpSetupSubmit.removeAttribute('disabled');
+  }
+}
 
-        var code = document.createElement('div');
-        code.innerHTML = `Secret: ${provisioned_totp.secret}`;
+function render_totp_setup(provisioned_totp) {
+  var img = document.createElement('img');
+  img.src = "data:image/png;base64," + provisioned_totp.qr_code_base64;
+  img.alt = "QR code, scan this in your authenticator app";
+  var code = document.createElement('div');
+  code.style.marginTop = '8px';
+  code.textContent = 'Secret: ' + provisioned_totp.secret;
+  el.totpQr.appendChild(img);
+  el.totpQr.appendChild(code);
+  el.totpSetupToken.addEventListener('input', update_setup_disabled);
+  el.totpSetupForm.addEventListener('submit', do_enable_totp);
+  el.totpSetupSecret.setAttribute('value', provisioned_totp.secret);
+  el.wrapper.classList.add('disabled');
+}
 
-        el.totpQr.appendChild(img);
-        el.totpQr.appendChild(code);
+function render_disable(mfa) {
+  el.disableForm.addEventListener('submit', do_disable);
+  el.wrapper.classList.add('enabled');
+  if (mfa.label) $("#mfa-device-label").text(" on device '" + mfa.label + "'");
+}
 
-        el.totpSetupToken.addEventListener('input', update_setup_disabled);
-        el.totpSetupForm.addEventListener('submit', do_enable_totp);
+function hide_error() {
+  el.output.querySelector('.panel-body').innerHTML = '';
+  el.output.classList.remove('visible');
+}
 
-        el.totpSetupSecret.setAttribute('value', provisioned_totp.secret);
+function render_error(msg) {
+  el.output.querySelector('.panel-body').textContent = msg;
+  el.output.classList.add('visible');
+}
 
-        el.wrapper.classList.add('disabled');
-    }
+function reset_view() {
+  el.wrapper.classList.remove('loaded', 'disabled', 'enabled');
+  el.disableForm.removeEventListener('submit', do_disable);
+  hide_error();
+  el.totpSetupForm.reset();
+  el.totpSetupForm.removeEventListener('submit', do_enable_totp);
+  el.totpSetupSecret.setAttribute('value', '');
+  el.totpSetupToken.removeEventListener('input', update_setup_disabled);
+  el.totpSetupSubmit.setAttribute('disabled', '');
+  el.totpQr.innerHTML = '';
+}
 
-    function render_disable(mfa) {
-        el.disableForm.addEventListener('submit', do_disable);
-        el.wrapper.classList.add('enabled');
-        if (mfa.label)
-          $("#mfa-device-label").text(" on device '" + mfa.label + "'");
-    }
+function show_mfa() {
+  reset_view();
+  $('#passkey-msg').hide();
+  load_passkeys();
 
-    function hide_error() {
-        el.output.querySelector('.panel-body').innerHTML = '';
-        el.output.classList.remove('visible');
-    }
+  api('/mfa/status', 'POST', {}, function(res) {
+    el.wrapper.classList.add('loaded');
+    var has_mfa = false;
+    res.enabled_mfa.forEach(function(mfa) {
+      if (mfa.type == "totp") {
+        render_disable(mfa);
+        has_mfa = true;
+      }
+    });
+    if (!has_mfa && res.new_mfa && res.new_mfa.totp)
+      render_totp_setup(res.new_mfa.totp);
+  });
+}
 
-    function render_error(msg) {
-        el.output.querySelector('.panel-body').innerHTML = msg;
-        el.output.classList.add('visible');
-    }
+function do_disable(evt) {
+  evt.preventDefault();
+  hide_error();
+  api('/mfa/disable', 'POST', { type: 'totp' }, function() { do_logout(); });
+  return false;
+}
 
-    function reset_view() {
-        el.wrapper.classList.remove('loaded', 'disabled', 'enabled');
-
-        el.disableForm.removeEventListener('submit', do_disable);
-
-        hide_error();
-
-        el.totpSetupForm.reset();
-        el.totpSetupForm.removeEventListener('submit', do_enable_totp);
-
-        el.totpSetupSecret.setAttribute('value', '');
-        el.totpSetupToken.removeEventListener('input', update_setup_disabled);
-
-        el.totpSetupSubmit.setAttribute('disabled', '');
-        el.totpQr.innerHTML = '';
-    }
-
-    function show_mfa() {
-        reset_view();
-
-        api(
-            '/mfa/status',
-            'POST',
-            {},
-            function(res) {
-                el.wrapper.classList.add('loaded');
-
-                var has_mfa = false;
-                res.enabled_mfa.forEach(function(mfa) {
-                    if (mfa.type == "totp") {
-                        render_disable(mfa);
-                        has_mfa = true;
-                    }
-                });
-
-                if (!has_mfa)
-                  render_totp_setup(res.new_mfa.totp);
-            }
-        );
-    }
-
-    function do_disable(evt) {
-        evt.preventDefault();
-        hide_error();
-
-        api(
-            '/mfa/disable',
-            'POST',
-            { type: 'totp' },
-            function() {
-                do_logout();
-            }
-        );
-
-        return false;
-    }
-
-    function do_enable_totp(evt) {
-        evt.preventDefault();
-        hide_error();
-
-        api(
-            '/mfa/totp/enable',
-            'POST',
-            {
-                token: $(el.totpSetupToken).val(),
-                secret: $(el.totpSetupSecret).val(),
-                label: $(el.totpSetupLabel).val()
-            },
-            function(res) { do_logout(); },
-            function(res) { render_error(res); }
-        );
-
-        return false;
-    }
+function do_enable_totp(evt) {
+  evt.preventDefault();
+  hide_error();
+  api('/mfa/totp/enable', 'POST', {
+    token: $(el.totpSetupToken).val(),
+    secret: $(el.totpSetupSecret).val(),
+    label: $(el.totpSetupLabel).val()
+  }, function() { do_logout(); }, function(res) { render_error(res); });
+  return false;
+}
 </script>

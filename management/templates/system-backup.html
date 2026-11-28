@@ -1,400 +1,570 @@
 <style>
-#backup-status th { text-align: center; }
-#backup-status tr.full-backup td { font-weight: bold; }
+.backup-target-card {
+  margin-bottom: 14px;
+}
+.backup-status-table th {
+  text-align: left;
+}
+.backup-status-table tr.full-backup td {
+  font-weight: bold;
+}
+.backup-job-log {
+  background: rgba(0,0,0,0.06);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: monospace;
+  font-size: 12px;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin-top: 8px;
+}
 </style>
 
-<h2>Backup Status</h2>
+<h2>Backups &amp; Downloads</h2>
 
-<p>The box makes an incremental backup each night. You can store the backup on any Amazon Web Services S3-compatible service, or other options.</p>
+<p>Mail-in-a-Box performs encrypted incremental backups nightly. You can configure <strong>multiple backup targets at the same time</strong> (for example, a <strong>Local SMB / NAS Share</strong> + <strong>Amazon S3 / Backblaze</strong> simultaneously) and download backups directly to your PC.</p>
 
-<h3>Configuration</h3>
-
-<form class="form-horizontal" role="form" onsubmit="set_custom_backup(); return false;">
-  <div class="form-group">
-    <label for="backup-target-type" class="col-sm-2 control-label">Backup to:</label>
-    <div class="col-sm-2">
-      <select class="form-control" rows="1" id="backup-target-type" onchange="toggle_form()">
-        <option value="off">Nowhere (Disable Backups)</option>
-        <option value="local">{{hostname}}</option>
-        <option value="rsync">rsync</option>
-        <option value="s3">S3 (Amazon or compatible) </option>
-        <option value="b2">Backblaze B2</option>
-      </select>
-    </div>
-  </div>
-  <!-- LOCAL BACKUP -->
-  <div class="form-group backup-target-local">
-    <div class="col-sm-10 col-sm-offset-2">
-      <p>Backups are stored on this machine&rsquo;s own hard disk. You are responsible for periodically using SFTP (FTP over SSH) to copy the backup files from <tt class="backup-location"></tt> to a safe location. These files are encrypted, so they are safe to store anywhere.</p>
-      <p>Separately copy the encryption password from <tt class="backup-encpassword-file"></tt> to a safe and secure location. You will need this file to decrypt backup files.</p>
-    </div>
-  </div>
-  <!-- RSYNC BACKUP -->
-  <div class="form-group backup-target-rsync">
-    <div class="col-sm-10 col-sm-offset-2">
-
-      <p>Backups synced to a remote machine using rsync over SSH, with local
-      copies in <tt class="backup-location"></tt>. These files are encrypted, so
-      they are safe to store anywhere.</p> <p>Separately copy the encryption
-      password from <tt class="backup-encpassword-file"></tt> to a safe and
-      secure location. You will need this file to decrypt backup files.</p>
-
-    </div>
-  </div>
-  <div class="form-group backup-target-rsync">
-    <label for="backup-target-rsync-host" class="col-sm-2 control-label">Hostname</label>
-    <div class="col-sm-8">
-      <input type="text" placeholder="hostname.local" class="form-control" rows="1" id="backup-target-rsync-host">
-      <div class="small" style="margin-top: 2px">
-	The hostname at your rsync provider, e.g. <tt>da2327.rsync.net</tt>.  Optionally includes a colon
-	and the provider's non-standard ssh port number, e.g. <tt>u215843.your-storagebox.de:23</tt>. 
+<!-- DOWNLOAD TO LOCAL PC & RUN NOW -->
+<div class="row">
+  <div class="col-md-7">
+    <div class="panel panel-info">
+      <div class="panel-heading"><strong>Download Backup to Local PC</strong></div>
+      <div class="panel-body">
+        <p class="small" style="margin-bottom: 10px;">Stream a backup directly from this server to your computer (no extra server disk space required):</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="download_backup_pc('encrypted')">
+            <span class="glyphicon glyphicon-lock"></span> Download Encrypted Backup (.tar)
+          </button>
+          <button type="button" class="btn btn-default btn-sm" onclick="download_backup_pc('key')">
+            <span class="glyphicon glyphicon-certificate"></span> Download secret_key.txt
+          </button>
+          <button type="button" class="btn btn-success btn-sm" onclick="download_backup_pc('live')">
+            <span class="glyphicon glyphicon-download-alt"></span> Download Live Data Snapshot (.tar.gz)
+          </button>
+        </div>
+        <div class="checkbox" style="margin: 0;">
+          <label class="small">
+            <input type="checkbox" id="backup-include-key"> Include <code>secret_key.txt</code> inside the encrypted <code>.tar</code> download
+          </label>
+        </div>
       </div>
     </div>
   </div>
-  <div class="form-group backup-target-rsync">
-    <label for="backup-target-rsync-path" class="col-sm-2 control-label">Path</label>
-    <div class="col-sm-8">
-        <input type="text" placeholder="/backups/{{hostname}}" class="form-control" rows="1" id="backup-target-rsync-path">
-    </div>
-  </div>
-  <div class="form-group backup-target-rsync">
-    <label for="backup-target-rsync-user" class="col-sm-2 control-label">Username</label>
-    <div class="col-sm-8">
-      <input type="text" class="form-control" rows="1" id="backup-target-rsync-user">
-    </div>
-  </div>
-  <div class="form-group backup-target-rsync">
-    <label for="ssh-pub-key" class="col-sm-2 control-label">Public SSH Key</label>
-    <div class="col-sm-8">
-      <input type="text" class="form-control" rows="1" id="ssh-pub-key" readonly>
-      <div class="small" style="margin-top: 2px">
-        Copy the Public SSH Key above, and paste it within the <tt>~/.ssh/authorized_keys</tt>
-        of target user on the backup server specified above. That way you'll enable secure and
-        passwordless authentication from your Mail-in-a-Box server and your backup server.
+  <div class="col-md-5">
+    <div class="panel panel-default">
+      <div class="panel-heading"><strong>Run Backup Now</strong></div>
+      <div class="panel-body">
+        <p class="small" style="margin-bottom: 10px;">Trigger an immediate backup to all enabled targets below (runs in background).</p>
+        <button type="button" id="btn-run-backup-now" class="btn btn-primary btn-sm" onclick="trigger_backup_now(false)">
+          <span class="glyphicon glyphicon-play"></span> Run Incremental Backup
+        </button>
+        <button type="button" id="btn-run-backup-full" class="btn btn-default btn-sm" onclick="trigger_backup_now(true)">
+          Run Full Backup
+        </button>
+        <div id="backup-run-log" class="backup-job-log" style="display: none;"></div>
       </div>
     </div>
-    <div id="copy_pub_key_div" class="col-sm">
-      <button type="button" class="btn btn-small" onclick="copy_pub_key_to_clipboard()">Copy</button>
-    </div> 
   </div>
-  <!-- S3 BACKUP -->
-  <div class="form-group backup-target-s3">
-    <div class="col-sm-10 col-sm-offset-2">
-      <p>Backups are stored in an S3-compatible bucket. You must have an AWS or other S3 service account already.</p>
-      <p>You MUST manually copy the encryption password from <tt class="backup-encpassword-file"></tt> to a safe and secure location. You will need this file to decrypt backup files. It is <b>NOT</b> stored in your S3 bucket.</p>
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-s3-host-select" class="col-sm-2 control-label">S3 Region</label>
-    <div class="col-sm-8">
-      <select class="form-control" rows="1" id="backup-target-s3-host-select">
-        {% for name, host in backup_s3_hosts %}
-          <option value="{{host}}">{{name}}</option>
-        {% endfor %}
-        <option value="other">Other (non AWS)</option>
-      </select>
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-s3-host" class="col-sm-2 control-label">S3 Host / Endpoint</label>
-    <div class="col-sm-8">
-      <input type="text" placeholder="https://s3.backuphost.com" class="form-control" rows="1" id="backup-target-s3-host">
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-s3-region-name" class="col-sm-2 control-label">S3 Region Name <span style="font-weight: normal">(if required)</span></label>
-    <div class="col-sm-8">
-      <input type="text" placeholder="region.name" class="form-control" rows="1" id="backup-target-s3-region-name">
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-s3-path" class="col-sm-2 control-label">S3 Bucket &amp; Path</label>
-    <div class="col-sm-8">
-      <input type="text" placeholder="bucket-name/backup-directory" class="form-control" rows="1" id="backup-target-s3-path">
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-user" class="col-sm-2 control-label">S3 Access Key</label>
-    <div class="col-sm-8">
-      <input type="text" class="form-control" rows="1" id="backup-target-user">
-    </div>
-  </div>
-  <div class="form-group backup-target-s3">
-    <label for="backup-target-pass" class="col-sm-2 control-label">S3 Secret Access Key</label>
-    <div class="col-sm-8">
-      <input type="text" class="form-control" rows="1" id="backup-target-pass">
-    </div>
-  </div>
-  <!-- Backblaze -->
-  <div class="form-group backup-target-b2">
-      <div class="col-sm-10 col-sm-offset-2">
-        <p>Backups are stored in a <a href="https://www.backblaze.com/" target="_blank" rel="noreferrer">Backblaze</a> B2 bucket. You must have a Backblaze account already.</p>
-        <p>You MUST manually copy the encryption password from <tt class="backup-encpassword-file"></tt> to a safe and secure location. You will need this file to decrypt backup files. It is NOT stored in your Backblaze B2 bucket.</p>
-      </div>
-  </div>
-  <div class="form-group backup-target-b2">
-      <label for="backup-target-b2-user" class="col-sm-2 control-label">B2 Application KeyID</label>
-      <div class="col-sm-8">
-        <input type="text" class="form-control" rows="1" id="backup-target-b2-user">
-      </div>
-  </div>
-  <div class="form-group backup-target-b2">
-      <label for="backup-target-b2-pass" class="col-sm-2 control-label">B2 Application Key</label>
-      <div class="col-sm-8">
-        <input type="text" class="form-control" rows="1" id="backup-target-b2-pass">
-      </div>
-  </div>
-  <div class="form-group backup-target-b2">
-      <label for="backup-target-b2-bucket" class="col-sm-2 control-label">B2 Bucket</label>
-      <div class="col-sm-8">
-        <input type="text" class="form-control" rows="1" id="backup-target-b2-bucket">
-      </div>
-  </div>
-  <!-- Common -->
-  <div class="form-group backup-target-local backup-target-rsync backup-target-s3 backup-target-b2">
-    <label for="min-age" class="col-sm-2 control-label">Retention Days:</label>
-    <div class="col-sm-8">
-      <input type="number" class="form-control" rows="1" id="min-age">
-      <div class="small" style="margin-top: 2px">This is the minimum time backup data is kept for. The box makes an incremental backup most nights, which requires that previous backups back to the most recent full backup be preserved, so backup data is often kept much longer than this setting. Full backups are made periodically when the incremental backup data size exceeds a limit.</div>
-    </div>
-  </div>
-  <div class="form-group">
-    <div class="col-sm-offset-2 col-sm-10">
-      <button id="set-s3-backup-button" type="submit" class="btn btn-primary">Save</button>
-    </div>
-  </div>
-</form>
+</div>
 
-<h3>Available backups</h3>
+<!-- CONFIGURED BACKUP TARGETS -->
+<div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px;">
+  <h3 style="margin-top: 10px;">Backup Destinations (Multi-Target)</h3>
+  <button type="button" class="btn btn-success btn-sm" onclick="open_target_editor(null)">
+    <span class="glyphicon glyphicon-plus"></span> Add Backup Target
+  </button>
+</div>
 
-<p>The backup location currently contains the backups listed below. The total size of the backups is currently <span id="backup-total-size"></span>.</p>
-
-<table id="backup-status" class="table" style="width: auto">
+<table id="backup-targets-table" class="table">
   <thead>
-    <th scope="col" colspan="2">When</th>
-    <th scope="col">Type</th>
-    <th scope="col">Size</th>
-    <th scope="col">Deleted in...</th>
+    <tr>
+      <th>Name</th>
+      <th>Type</th>
+      <th>Destination</th>
+      <th>Retention</th>
+      <th>Status</th>
+      <th>Actions</th>
+    </tr>
   </thead>
-  <tbody>
-  </tbody>
+  <tbody></tbody>
 </table>
+
+<!-- TARGET EDITOR PANEL -->
+<div id="backup-target-editor" class="panel panel-primary" style="display: none;">
+  <div class="panel-heading"><strong id="backup-editor-title">Add Backup Target</strong></div>
+  <div class="panel-body">
+    <form class="form-horizontal" role="form" onsubmit="save_target_from_editor(); return false;">
+      <input type="hidden" id="bt-id">
+
+      <div class="form-group">
+        <label for="bt-name" class="col-sm-2 control-label">Label</label>
+        <div class="col-sm-6">
+          <input type="text" id="bt-name" class="form-control" placeholder="e.g. TrueNAS SMB or AWS S3">
+        </div>
+        <div class="col-sm-4">
+          <label class="checkbox-inline" style="margin-top: 6px;">
+            <input type="checkbox" id="bt-enabled" checked> Enabled
+          </label>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="bt-type" class="col-sm-2 control-label">Target Type</label>
+        <div class="col-sm-4">
+          <select id="bt-type" class="form-control" onchange="toggle_bt_fields()">
+            <option value="local">Local Disk ({{hostname}})</option>
+            <option value="smb">Local SMB / NAS Share (CIFS)</option>
+            <option value="s3">S3 (Amazon or compatible)</option>
+            <option value="rsync">rsync over SSH</option>
+            <option value="b2">Backblaze B2</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- LOCAL -->
+      <div class="form-group bt-field bt-local">
+        <div class="col-sm-10 col-sm-offset-2">
+          <p class="small text-muted">Encrypted backups stored locally in <code class="backup-location"></code>. Encryption key: <code class="backup-encpassword-file"></code>.</p>
+        </div>
+      </div>
+
+      <!-- SMB -->
+      <div class="form-group bt-field bt-smb">
+        <label for="bt-smb-host" class="col-sm-2 control-label">SMB Host / IP</label>
+        <div class="col-sm-5">
+          <input type="text" id="bt-smb-host" class="form-control" placeholder="192.168.69.10">
+        </div>
+        <label for="bt-smb-vers" class="col-sm-2 control-label">SMB Version</label>
+        <div class="col-sm-3">
+          <select id="bt-smb-vers" class="form-control">
+            <option value="3.0">SMB 3.0 (Recommended)</option>
+            <option value="3.1.1">SMB 3.1.1</option>
+            <option value="2.1">SMB 2.1</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group bt-field bt-smb">
+        <label for="bt-smb-share" class="col-sm-2 control-label">Share Name</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-smb-share" class="form-control" placeholder="backups">
+        </div>
+        <label for="bt-smb-path" class="col-sm-2 control-label">Subfolder</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-smb-path" class="form-control" placeholder="mailinabox">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-smb">
+        <label for="bt-smb-user" class="col-sm-2 control-label">Username</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-smb-user" class="form-control" placeholder="backupuser">
+        </div>
+        <label for="bt-smb-pass" class="col-sm-2 control-label">Password</label>
+        <div class="col-sm-4">
+          <input type="password" id="bt-smb-pass" class="form-control" placeholder="SMB password" autocomplete="off">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-smb">
+        <label for="bt-smb-domain" class="col-sm-2 control-label">Workgroup/Domain</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-smb-domain" class="form-control" placeholder="Optional (e.g. WORKGROUP)">
+        </div>
+      </div>
+
+      <!-- S3 -->
+      <div class="form-group bt-field bt-s3">
+        <label for="bt-s3-select" class="col-sm-2 control-label">S3 Region</label>
+        <div class="col-sm-8">
+          <select id="bt-s3-select" class="form-control" onchange="if(this.value!=='other') $('#bt-s3-host').val(this.value);">
+            {% for name, host in backup_s3_hosts %}
+              <option value="{{host}}">{{name}}</option>
+            {% endfor %}
+            <option value="other">Other (Custom S3 / MinIO / Cloudflare R2 / Wasabi)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group bt-field bt-s3">
+        <label for="bt-s3-host" class="col-sm-2 control-label">S3 Host</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-s3-host" class="form-control" placeholder="s3.eu-central-1.amazonaws.com">
+        </div>
+        <label for="bt-s3-region" class="col-sm-2 control-label">Region Name</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-s3-region" class="form-control" placeholder="Optional (e.g. auto)">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-s3">
+        <label for="bt-s3-path" class="col-sm-2 control-label">Bucket &amp; Path</label>
+        <div class="col-sm-8">
+          <input type="text" id="bt-s3-path" class="form-control" placeholder="my-bucket/miab-backups">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-s3">
+        <label for="bt-s3-user" class="col-sm-2 control-label">Access Key ID</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-s3-user" class="form-control">
+        </div>
+        <label for="bt-s3-pass" class="col-sm-2 control-label">Secret Key</label>
+        <div class="col-sm-4">
+          <input type="password" id="bt-s3-pass" class="form-control" autocomplete="off">
+        </div>
+      </div>
+
+      <!-- RSYNC -->
+      <div class="form-group bt-field bt-rsync">
+        <label for="bt-rsync-host" class="col-sm-2 control-label">Hostname[:Port]</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-rsync-host" class="form-control" placeholder="backup.example.com:22">
+        </div>
+        <label for="bt-rsync-user" class="col-sm-2 control-label">Username</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-rsync-user" class="form-control">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-rsync">
+        <label for="bt-rsync-path" class="col-sm-2 control-label">Remote Path</label>
+        <div class="col-sm-8">
+          <input type="text" id="bt-rsync-path" class="form-control" placeholder="/backups/{{hostname}}">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-rsync">
+        <label for="ssh-pub-key" class="col-sm-2 control-label">Public SSH Key</label>
+        <div class="col-sm-8">
+          <input type="text" class="form-control" id="ssh-pub-key" readonly>
+        </div>
+      </div>
+
+      <!-- B2 -->
+      <div class="form-group bt-field bt-b2">
+        <label for="bt-b2-user" class="col-sm-2 control-label">Key ID</label>
+        <div class="col-sm-4">
+          <input type="text" id="bt-b2-user" class="form-control">
+        </div>
+        <label for="bt-b2-pass" class="col-sm-2 control-label">App Key</label>
+        <div class="col-sm-4">
+          <input type="password" id="bt-b2-pass" class="form-control" autocomplete="off">
+        </div>
+      </div>
+      <div class="form-group bt-field bt-b2">
+        <label for="bt-b2-bucket" class="col-sm-2 control-label">B2 Bucket</label>
+        <div class="col-sm-8">
+          <input type="text" id="bt-b2-bucket" class="form-control">
+        </div>
+      </div>
+
+      <!-- COMMON -->
+      <div class="form-group">
+        <label for="bt-min-age" class="col-sm-2 control-label">Retention Days</label>
+        <div class="col-sm-3">
+          <input type="number" id="bt-min-age" class="form-control" min="1" value="7">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div class="col-sm-offset-2 col-sm-10">
+          <button type="submit" class="btn btn-primary">Save Target</button>
+          <button type="button" class="btn btn-default" onclick="$('#backup-target-editor').slideUp()">Cancel</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<h3>Available Backups</h3>
+<div id="backup-status-container">
+  <p class="text-muted">Loading backup history...</p>
+</div>
+
 <script>
-
-function toggle_form() {
-  var target_type = $("#backup-target-type").val();
-  $(".backup-target-local, .backup-target-rsync, .backup-target-s3, .backup-target-b2").hide();
-  $(".backup-target-" + target_type).show();
-
-  init_inputs(target_type);
-}
+var backup_targets_state = [];
+var backup_config_meta = {};
+var backup_poll_timer = null;
 
 function nice_size(bytes) {
+  bytes = Number(bytes || 0);
   var powers = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-  while (true) {
-    if (powers.length == 1) break;
-    if (bytes < 1000) break;
+  while (powers.length > 1 && bytes >= 1000) {
     bytes /= 1024;
     powers.shift();
   }
-  // round to have three significant figures but at most one decimal place
-  if (bytes >= 100)
-    bytes = Math.round(bytes)
-  else
-    bytes = Math.round(bytes*10)/10;
+  bytes = (bytes >= 100) ? Math.round(bytes) : Math.round(bytes * 10) / 10;
   return bytes + " " + powers[0];
 }
 
-function show_system_backup() {
-  show_custom_backup()
+function toggle_bt_fields() {
+  var t = $('#bt-type').val();
+  $('.bt-field').hide();
+  $('.bt-' + t).show();
+}
 
-  $('#backup-status tbody').html("<tr><td colspan='2' class='text-muted'>Loading...</td></tr>")
+function render_targets_table() {
+  var $tb = $('#backup-targets-table tbody');
+  $tb.empty();
+  if (!backup_targets_state.length) {
+    $tb.append('<tr><td colspan="6" class="text-muted">No backup targets configured. Click <strong>Add Backup Target</strong> above.</td></tr>');
+    return;
+  }
+  backup_targets_state.forEach(function(t, idx) {
+    var tr = $('<tr/>');
+    tr.append($('<td/>').text(t.name || t.id));
+    tr.append($('<td/>').append($('<span class="label label-info"/>').text((t.type || '').toUpperCase())));
+    var dest = t.target || '';
+    if (t.type === 'smb') dest = '//' + (t.smb_host || '') + '/' + (t.smb_share || '') + (t.smb_path ? '/' + t.smb_path : '');
+    if (t.type === 'b2') dest = 'b2://' + (t.target || '').split('@').pop();
+    tr.append($('<td/>').append($('<code/>').text(dest)));
+    tr.append($('<td/>').text((t.min_age_in_days || 7) + ' days'));
+    tr.append($('<td/>').html(t.enabled ? '<span class="label label-success">Enabled</span>' : '<span class="label label-default">Disabled</span>'));
+    var $act = $('<td/>');
+    var $ed = $('<button type="button" class="btn btn-xs btn-default" style="margin-right:4px;">Edit</button>').click(function() { open_target_editor(idx); });
+    var $rm = $('<button type="button" class="btn btn-xs btn-danger">Remove</button>').click(function() { remove_backup_target(idx); });
+    $act.append($ed, $rm);
+    tr.append($act);
+    $tb.append(tr);
+  });
+}
+
+function open_target_editor(idx) {
+  var isNew = (idx === null || idx === undefined);
+  $('#backup-editor-title').text(isNew ? 'Add Backup Target' : 'Edit Backup Target');
+  $('#bt-id').val(isNew ? ('tgt-' + Math.random().toString(36).slice(2, 8)) : backup_targets_state[idx].id);
+  $('#bt-name').val(isNew ? '' : (backup_targets_state[idx].name || ''));
+  $('#bt-enabled').prop('checked', isNew ? true : !!backup_targets_state[idx].enabled);
+  $('#bt-type').val(isNew ? 'smb' : (backup_targets_state[idx].type || 'local'));
+  $('#bt-min-age').val(isNew ? 7 : (backup_targets_state[idx].min_age_in_days || 7));
+
+  // Clear inputs
+  $('#bt-smb-host,#bt-smb-share,#bt-smb-path,#bt-smb-user,#bt-smb-pass,#bt-smb-domain,#bt-s3-host,#bt-s3-region,#bt-s3-path,#bt-s3-user,#bt-s3-pass,#bt-rsync-host,#bt-rsync-user,#bt-rsync-path,#bt-b2-user,#bt-b2-pass,#bt-b2-bucket').val('');
+  $('#bt-smb-vers').val('3.0');
+
+  if (!isNew) {
+    var t = backup_targets_state[idx];
+    if (t.type === 'smb') {
+      $('#bt-smb-host').val(t.smb_host || '');
+      $('#bt-smb-share').val(t.smb_share || '');
+      $('#bt-smb-path').val(t.smb_path || '');
+      $('#bt-smb-user').val(t.smb_user || '');
+      $('#bt-smb-domain').val(t.smb_domain || '');
+      $('#bt-smb-vers').val(t.smb_vers || '3.0');
+      $('#bt-smb-pass').attr('placeholder', t.has_smb_pass ? 'Saved — leave blank to keep' : 'SMB password');
+    } else if (t.type === 's3' && t.target) {
+      var spec = url_split(t.target);
+      $('#bt-s3-host').val(spec.host || '');
+      $('#bt-s3-region').val(spec.user || '');
+      $('#bt-s3-path').val(spec.path || '');
+      $('#bt-s3-user').val(t.target_user || '');
+      $('#bt-s3-pass').attr('placeholder', t.has_target_pass ? 'Saved — leave blank to keep' : 'Secret key');
+    } else if (t.type === 'rsync' && t.target) {
+      var rspec = url_split(t.target);
+      $('#bt-rsync-user').val(rspec.user || '');
+      $('#bt-rsync-host').val(rspec.host || '');
+      $('#bt-rsync-path').val(rspec.path || '');
+    } else if (t.type === 'b2' && t.target) {
+      var rest = t.target.substring(5);
+      $('#bt-b2-user').val(rest.split(':')[0] || '');
+      $('#bt-b2-bucket').val(rest.split('@')[1] || '');
+    }
+  }
+  toggle_bt_fields();
+  $('#backup-target-editor').slideDown();
+}
+
+function save_target_from_editor() {
+  var type = $('#bt-type').val();
+  var entry = {
+    id: $('#bt-id').val(),
+    name: $('#bt-name').val().trim() || type.toUpperCase(),
+    type: type,
+    enabled: $('#bt-enabled').prop('checked'),
+    min_age_in_days: parseInt($('#bt-min-age').val(), 10) || 7
+  };
+
+  if (type === 'local') {
+    entry.target = 'local';
+  } else if (type === 'smb') {
+    entry.smb_host = $('#bt-smb-host').val().trim();
+    entry.smb_share = $('#bt-smb-share').val().trim();
+    entry.smb_path = $('#bt-smb-path').val().trim();
+    entry.smb_user = $('#bt-smb-user').val().trim();
+    entry.smb_pass = $('#bt-smb-pass').val();
+    entry.smb_domain = $('#bt-smb-domain').val().trim();
+    entry.smb_vers = $('#bt-smb-vers').val();
+  } else if (type === 's3') {
+    var reg = $('#bt-s3-region').val().trim();
+    entry.target = 's3://' + (reg ? (reg + '@') : '') + $('#bt-s3-host').val().trim() + '/' + $('#bt-s3-path').val().trim();
+    entry.target_user = $('#bt-s3-user').val().trim();
+    entry.target_pass = $('#bt-s3-pass').val();
+  } else if (type === 'rsync') {
+    entry.target = 'rsync://' + $('#bt-rsync-user').val().trim() + '@' + $('#bt-rsync-host').val().trim() + '/' + $('#bt-rsync-path').val().trim();
+  } else if (type === 'b2') {
+    entry.target = 'b2://' + $('#bt-b2-user').val().trim() + ':' + encodeURIComponent($('#bt-b2-pass').val()) + '@' + $('#bt-b2-bucket').val().trim();
+  }
+
+  var updated = backup_targets_state.slice();
+  var existingIdx = updated.findIndex(function(x) { return x.id === entry.id; });
+  if (existingIdx >= 0) updated[existingIdx] = entry;
+  else updated.push(entry);
+
+  persist_targets(updated, function() {
+    $('#backup-target-editor').slideUp();
+  });
+}
+
+function remove_backup_target(idx) {
+  var name = backup_targets_state[idx].name || backup_targets_state[idx].id;
+  show_modal_confirm("Remove Backup Target", "Remove backup destination '" + name + "'? (Existing files on the remote target will NOT be deleted.)", "Remove", function() {
+    var updated = backup_targets_state.slice();
+    updated.splice(idx, 1);
+    persist_targets(updated);
+  });
+}
+
+function persist_targets(targetsList, onOk) {
+  api(
+    "/system/backup/targets",
+    "POST",
+    { targets_json: JSON.stringify(targetsList) },
+    function(r) {
+      if (r === "OK" || (r && r.status === "ok")) {
+        if (onOk) onOk();
+        show_system_backup();
+      } else {
+        show_modal_error("Backup Configuration", $("<p/>").text(typeof r === 'string' ? r : JSON.stringify(r)));
+      }
+    },
+    function(err) {
+      show_modal_error("Backup Configuration Error", $("<p/>").text(err || "Failed to save backup targets."));
+    });
+}
+
+function show_system_backup() {
+  api(
+    "/system/backup/config",
+    "GET",
+    {},
+    function(r) {
+      backup_config_meta = r;
+      backup_targets_state = r.targets || [];
+      $(".backup-location").text(r.file_target_directory || '');
+      $(".backup-encpassword-file").text(r.enc_pw_file || '');
+      $("#ssh-pub-key").val(r.ssh_pub_key || '');
+      render_targets_table();
+    });
+
+  $('#backup-status-container').html('<p class="text-muted">Loading backup history...</p>');
   api(
     "/system/backup/status",
     "GET",
-    { },
+    {},
     function(r) {
+      var $c = $('#backup-status-container');
+      $c.empty();
       if (r.error) {
-          show_modal_error("Backup Error", $("<pre/>").text(r.error));
-          return;
-      }
-
-      $('#backup-status tbody').html("");
-      var total_disk_size = 0;
-
-      if (typeof r.backups == "undefined") {
-        var tr = $('<tr><td colspan="3">Backups are turned off.</td></tr>');
-        $('#backup-status tbody').append(tr);
+        $c.append($('<div class="alert alert-danger"/>').text(r.error));
         return;
-      } else if (r.backups.length == 0) {
-        var tr = $('<tr><td colspan="3">No backups have been made yet.</td></tr>');
-        $('#backup-status tbody').append(tr);
       }
-
-      for (var i = 0; i < r.backups.length; i++) {
-        var b = r.backups[i];
-        var tr = $('<tr/>');
-        if (b.full) tr.addClass("full-backup");
-        tr.append( $('<td/>').text(b.date_str) );
-        tr.append( $('<td/>').text(b.date_delta + " ago") );
-        tr.append( $('<td/>').text(b.full ? "full" : "increment") );
-        tr.append( $('<td style="text-align: right"/>').text( nice_size(b.size)) );
-        if (b.deleted_in)
-          tr.append( $('<td/>').text(b.deleted_in) );
-        else
-          tr.append( $('<td class="text-muted">unknown</td>') );
-        $('#backup-status tbody').append(tr);
-
-        total_disk_size += b.size;
+      var tList = r.targets || [];
+      if (!tList.length) {
+        $c.append('<p class="text-muted">Backups are currently turned off.</p>');
+        return;
       }
-
-      total_disk_size += r.unmatched_file_size;
-      $('#backup-total-size').text(nice_size(total_disk_size));
-    })
-}
-
-function show_custom_backup() {
-    $(".backup-target-local, .backup-target-rsync, .backup-target-s3, .backup-target-b2").hide();
-    api(
-      "/system/backup/config",
-      "GET",
-      { },
-      function(r) {
-        $("#backup-target-user").val(r.target_user);
-        $("#backup-target-pass").val(r.target_pass);
-        $("#min-age").val(r.min_age_in_days);
-        $(".backup-location").text(r.file_target_directory);
-        $(".backup-encpassword-file").text(r.enc_pw_file);
-        $("#ssh-pub-key").val(r.ssh_pub_key);
-
-        if (r.target == "file://" + r.file_target_directory) {
-          $("#backup-target-type").val("local");
-        } else if (r.target == "off") {
-          $("#backup-target-type").val("off");
-        } else if (r.target.substring(0, 8) == "rsync://") {
-          const spec = url_split(r.target);
-          $("#backup-target-type").val(spec.scheme);
-	  $("#backup-target-rsync-user").val(spec.user);
-	  $("#backup-target-rsync-host").val(spec.host);
-	  $("#backup-target-rsync-path").val(spec.path);
-        } else if (r.target.substring(0, 5) == "s3://") {
-          const spec = url_split(r.target);
-          $("#backup-target-type").val("s3");
-          $("#backup-target-s3-host-select").val(spec.host);
-          $("#backup-target-s3-host").val(spec.host);
-          $("#backup-target-s3-region-name").val(spec.user); // stuffing the region name in the username
-          $("#backup-target-s3-path").val(spec.path);
-        } else if (r.target.substring(0, 5) == "b2://") {
-          $("#backup-target-type").val("b2");
-          var targetPath = r.target.substring(5);
-          var b2_application_keyid = targetPath.split(':')[0];
-          var b2_applicationkey = targetPath.split(':')[1].split('@')[0];
-          var b2_bucket = targetPath.split('@')[1];
-          $("#backup-target-b2-user").val(b2_application_keyid);
-          $("#backup-target-b2-pass").val(decodeURIComponent(b2_applicationkey));
-          $("#backup-target-b2-bucket").val(b2_bucket);
+      tList.forEach(function(t) {
+        var $panel = $('<div class="panel panel-default backup-target-card"/>');
+        var $hdr = $('<div class="panel-heading"/>').append($('<strong/>').text(t.name + ' (' + t.type.toUpperCase() + ')'));
+        var $body = $('<div class="panel-body"/>');
+        if (t.error) {
+          $body.append($('<div class="alert alert-danger" style="margin:0;"/>').text(t.error));
+        } else if (!t.backups || !t.backups.length) {
+          $body.append('<p class="text-muted" style="margin:0;">No backups recorded on this target yet.</p>');
+        } else {
+          var total = Number(t.unmatched_file_size || 0);
+          var $tbl = $('<table class="table table-condensed backup-status-table" style="margin:0;"><thead><tr><th>When</th><th>Age</th><th>Type</th><th style="text-align:right">Size</th><th>Deleted in</th></tr></thead><tbody></tbody></table>');
+          t.backups.forEach(function(b) {
+            total += Number(b.size || 0);
+            var tr = $('<tr/>');
+            if (b.full) tr.addClass('full-backup');
+            tr.append($('<td/>').text(b.date_str));
+            tr.append($('<td/>').text(b.date_delta + ' ago'));
+            tr.append($('<td/>').text(b.full ? 'full' : 'increment'));
+            tr.append($('<td style="text-align:right"/>').text(nice_size(b.size)));
+            tr.append($('<td/>').text(b.deleted_in || 'unknown'));
+            $tbl.find('tbody').append(tr);
+          });
+          $hdr.append($('<span class="pull-right small text-muted"/>').text('Total: ' + nice_size(total)));
+          $body.append($tbl);
         }
-        toggle_form()
-      })
+        $panel.append($hdr, $body);
+        $c.append($panel);
+      });
+    },
+    null,
+    null,
+    { quiet: true }
+  );
 }
 
-function set_custom_backup() {
-  var target_type = $("#backup-target-type").val();
-  var target_user = $("#backup-target-user").val();
-  var target_pass = $("#backup-target-pass").val();
-
-  var target;
-  if (target_type == "local" || target_type == "off")
-    target = target_type;
-  else if (target_type == "s3")
-    target = "s3://"
-             + ($("#backup-target-s3-region-name").val() ? ($("#backup-target-s3-region-name").val() + "@") : "")
-             + $("#backup-target-s3-host").val()
-             + "/" + $("#backup-target-s3-path").val();
-  else if (target_type == "rsync") {
-    target = "rsync://" + $("#backup-target-rsync-user").val() + "@" + $("#backup-target-rsync-host").val()
-                                                                + "/" + $("#backup-target-rsync-path").val();
-    target_user = '';
-  } else if (target_type == "b2") {
-    target = 'b2://' + $('#backup-target-b2-user').val() + ':' + encodeURIComponent($('#backup-target-b2-pass').val())
-        + '@' + $('#backup-target-b2-bucket').val()
-    target_user = '';
-    target_pass = '';
-  }
-
-
-  var min_age = $("#min-age").val();
+function download_backup_pc(mode) {
+  var includeKey = $('#backup-include-key').prop('checked') ? '1' : '0';
   api(
-    "/system/backup/config",
+    "/system/backup/download-token",
     "POST",
-    {
-      target: target,
-      target_user: target_user,
-      target_pass: target_pass,
-      min_age: min_age
+    { mode: mode, include_key: includeKey },
+    function(res) {
+      if (res && res.url) {
+        window.location.href = res.url;
+      }
     },
-    function(r) {
-      // use .text() --- it's a text response, not html
-      show_modal_error("Backup configuration", $("<p/>").text(r), function() { if (r == "OK") show_system_backup(); }); // refresh after modal on success
-    },
-    function(r) {
-      // use .text() --- it's a text response, not html
-      show_modal_error("Backup configuration", $("<p/>").text(r));
+    function(err) {
+      show_modal_error("Download Backup Error", $("<p/>").text(err || "Could not create download link."));
     });
-  return false;
 }
 
-function init_inputs(target_type) {
-  function set_host(host) {
-    if(host !== 'other') {
-      $("#backup-target-s3-host").val(host);
-    } else {
-      $("#backup-target-s3-host").val('');
-    }
-  }
-  if (target_type == "s3") {
-    $('#backup-target-s3-host-select').off('change').on('change', function() {
-      set_host($('#backup-target-s3-host-select').val());
+function trigger_backup_now(isFull) {
+  $('#btn-run-backup-now, #btn-run-backup-full').prop('disabled', true);
+  $('#backup-run-log').show().text('Starting backup job...');
+  api(
+    "/system/backup/run",
+    "POST",
+    { full: isFull ? '1' : '0' },
+    function(res) {
+      $('#backup-run-log').text((res.log || []).join('\n'));
+      poll_backup_run();
+    },
+    function(err) {
+      $('#btn-run-backup-now, #btn-run-backup-full').prop('disabled', false);
+      $('#backup-run-log').text('Error: ' + err);
     });
-    set_host($('#backup-target-s3-host-select').val());
-  }
 }
 
-// Return a two-element array of the substring preceding and the substring following
-// the first occurrence of separator in string. Return [undefined, string] if the
-// separator does not appear in string.
+function poll_backup_run() {
+  if (backup_poll_timer) clearTimeout(backup_poll_timer);
+  api(
+    "/system/backup/run/status",
+    "GET",
+    {},
+    function(res) {
+      $('#backup-run-log').text((res.log || []).join('\n'));
+      if (res.status === 'running') {
+        backup_poll_timer = setTimeout(poll_backup_run, 3000);
+      } else {
+        $('#btn-run-backup-now, #btn-run-backup-full').prop('disabled', false);
+        show_system_backup();
+      }
+    },
+    null,
+    null,
+    { quiet: true }
+  );
+}
+
 const split1_rest = (string, separator) => {
-    const index = string.indexOf(separator);
-    return (index >= 0) ? [string.substring(0, index), string.substring(index + separator.length)] : [undefined, string];
+  const index = string.indexOf(separator);
+  return (index >= 0) ? [string.substring(0, index), string.substring(index + separator.length)] : [undefined, string];
 };
 
-// Note: The manifest JS URL class does not work in some security-conscious
-// settings, e.g. Brave browser, so we roll our own that handles only what we need.
-//
-// Use greedy separator parsing to get parts of a MIAB backup target url.
-// Note: path will not include a leading forward slash '/'
 const url_split = url => {
-    const [ scheme, scheme_rest ] = split1_rest(url, '://');
-    const [ user, user_rest ] = split1_rest(scheme_rest, '@');
-    const [ host, path ] = split1_rest(user_rest, '/');
-
-    return {
-	scheme,
-	user,
-	host,
-	path,
-    }
+  const [ scheme, scheme_rest ] = split1_rest(url, '://');
+  const [ user, user_rest ] = split1_rest(scheme_rest, '@');
+  const [ host, path ] = split1_rest(user_rest, '/');
+  return { scheme, user, host, path };
 };
-  
-// Hide Copy button if not in a modern clipboard-supporting environment.
-// Using document API because jQuery is not necessarily available in this script scope.
-if (!(navigator && navigator.clipboard && navigator.clipboard.writeText)) {
-    document.getElementById('copy_pub_key_div').hidden = true;
-}
-
-function copy_pub_key_to_clipboard() {
-    const ssh_pub_key = $("#ssh-pub-key").val();
-    navigator.clipboard.writeText(ssh_pub_key);
-}  
-
 </script>

@@ -6,9 +6,13 @@
 
 <h2>Custom DNS</h2>
 
-<p class="text-warning">This is an advanced configuration page.</p>
-
-<p>It is possible to set custom DNS records on domains hosted here.</p>
+<div class="panel panel-info">
+  <div class="panel-heading"><strong>Custom DNS vs External DNS (Using Cloudflare?)</strong></div>
+  <div class="panel-body">
+    <p style="margin-bottom: 8px;"><strong>If your DNS is hosted at Cloudflare:</strong> you manage your real DNS records in the Cloudflare Dashboard, using the <a href="#external_dns" onclick="show_panel('external_dns'); return false;">External DNS</a> page to export or view what MiaB needs.</p>
+    <p style="margin-bottom: 0;"><strong>Why you might still use Custom DNS:</strong> adding a custom <code>A</code> or <code>CNAME</code> record here for a domain (e.g. <code>thekingziga.com</code>) tells Mail-in-a-Box <em>&ldquo;this website is hosted on another server/proxy&rdquo;</em>, so MiaB won&rsquo;t try to serve a static site or warn about it in Status Checks. Otherwise, if MiaB is NOT your nameserver, records added here are not served publicly.</p>
+  </div>
+</div>
 
 <h3>Set custom DNS records</h3>
 

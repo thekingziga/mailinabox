@@ -16,7 +16,11 @@ echo "Installing Mail-in-a-Box system management daemon..."
 # provision free TLS certificates. python3-certbot-dns-cloudflare provides
 # Cloudflare DNS API automation.
 # python3-gnupg is required by duplicity on Ubuntu 22.04.
-apt_install duplicity python3-gnupg python3-pip virtualenv certbot python3-certbot-dns-cloudflare rsync
+# cifs-utils enables mounting local SMB/CIFS NAS shares for backups.
+apt_install duplicity python3-gnupg python3-pip virtualenv certbot python3-certbot-dns-cloudflare rsync cifs-utils
+
+# Ensure custom ACME DNS hook script is executable
+chmod +x management/dns_hooks.py 2>/dev/null || true
 
 # b2sdk is used for backblaze backups.
 # boto3 is used for amazon aws backups.
@@ -47,8 +51,8 @@ hide_output $venv/bin/pip install --upgrade pip
 hide_output $venv/bin/pip install --upgrade \
 	rtyaml "email_validator>=1.0.0" "exclusiveprocess" \
 	flask dnspython python-dateutil expiringdict gunicorn \
-	qrcode[pil] pyotp \
-	"idna>=2.0.0" "cryptography==37.0.2" psutil postfix-mta-sts-resolver \
+	qrcode[pil] pyotp "webauthn>=2.1.0,<3.0.0" \
+	"idna>=2.0.0" "cryptography>=41.0.0,<46.0.0" psutil postfix-mta-sts-resolver \
 	b2sdk boto3
 
 # CONFIGURATION

@@ -1,193 +1,276 @@
 <style>
+.ssl-job-log {
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+  padding: 12px;
+  font-family: monospace;
+  font-size: 12px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin-top: 10px;
+}
+.ssl-provider-card {
+  max-width: 58em;
+}
 </style>
 
 <h2>TLS (SSL) Certificates</h2>
 
-<p>A TLS (formerly called SSL) certificate is a cryptographic file that proves to anyone connecting to a web address that the connection is secure between you and the owner of that address.</p>
-
-<p>You need a TLS certificate for this box&rsquo;s hostname ({{hostname}}) and every other domain name and subdomain that this box is hosting a website for (see the list below).</p>
+<p>Manage Let&rsquo;s Encrypt TLS certificates using <strong>Cloudflare DNS-01</strong>, top global DNS APIs, Slovenian hosting integrations (<strong>NeoServ / Domovanje / Domenca</strong>), or standard HTTP-01 Webroot. Provisioning runs in the background so long DNS-01 propagation waits never time out your browser or HAProxy.</p>
 
 <div id="ssl_provision">
-<h3>Provision certificates</h3>
+  <h3>Provision Certificates</h3>
 
-<div id="ssl_provision_p" style="display: none; margin-top: 1.5em">
-  <button onclick='return provision_tls_cert();' class='btn btn-primary' style="float: left; margin: 0 1.5em 1em 0;">Provision</button>
-  <p>A TLS certificate can be automatically provisioned from <a href="https://letsencrypt.org/" target="_blank">Let&rsquo;s Encrypt</a>, a free TLS certificate provider, for:<br>
-  <span class="text-primary"></span></p>
+  <div id="ssl_provision_p" style="display: none; margin-top: 1em;">
+    <button id="btn-provision-all" onclick="return provision_tls_cert(null, false);" class="btn btn-primary" style="margin-right: 10px;">
+      <span class="glyphicon glyphicon-lock"></span> Provision Needed Certificates
+    </button>
+    <button id="btn-provision-staging" onclick="return provision_tls_cert(null, true);" class="btn btn-default" style="margin-right: 10px;">
+      Dry-Run (Staging Test)
+    </button>
+    <p style="margin-top: 10px;">Ready to provision from <a href="https://letsencrypt.org/" target="_blank" rel="noopener">Let&rsquo;s Encrypt</a> for:<br>
+    <span class="text-primary" style="font-weight: bold;"></span></p>
+  </div>
+
+  <div id="ssl_job_banner" class="alert alert-info" style="display: none; margin-top: 12px;">
+    <strong id="ssl_job_title">Provisioning in background&hellip;</strong>
+    <div id="ssl_job_progress" class="ssl-job-log"></div>
+  </div>
+
+  <div id="ssl_provision_result"></div>
 </div>
 
-<div class="clearfix"> </div>
+<h3>ACME / DNS Provider Configuration</h3>
 
-<div id="ssl_provision_result"></div>
-</div>
-
-<h3>Automated Provisioning &amp; Cloudflare Settings</h3>
-
-<p>Choose your default provisioning provider and enter your Cloudflare API credentials. DNS-01 challenge allows obtaining SSL certificates even if domains are proxied through Cloudflare (orange-cloud) or behind firewalls.</p>
-
-<div class="panel panel-default" style="max-width: 52em;">
+<div class="panel panel-default ssl-provider-card">
   <div class="panel-body">
-    <div class="form-group">
-      <label for="ssl_default_provider">Default Provisioning Method</label>
-      <select id="ssl_default_provider" class="form-control" style="width: auto;">
-        <option value="cloudflare">Cloudflare DNS API (DNS-01 ACME)</option>
-        <option value="http">Standard Let's Encrypt (HTTP-01 Webroot)</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="ssl_cf_token">Cloudflare API Token (Recommended)</label>
-      <input type="password" id="ssl_cf_token" class="form-control" placeholder="Enter Cloudflare API token with Zone:DNS:Edit and Zone:Read permissions" autocomplete="off">
-      <p class="help-block small">Create an API Token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank">Cloudflare Dashboard &rarr; API Tokens</a> using the <em>Edit zone DNS</em> template.</p>
-    </div>
-
-    <div class="collapse" id="ssl_advanced_cf">
-      <div class="form-group">
-        <label for="ssl_cf_email">Cloudflare Account Email (Legacy Global Key)</label>
-        <input type="email" id="ssl_cf_email" class="form-control" placeholder="Cloudflare login email" autocomplete="off">
+    <div class="row">
+      <div class="col-sm-6">
+        <div class="form-group">
+          <label for="ssl_default_provider">Default ACME Provider</label>
+          <select id="ssl_default_provider" class="form-control"></select>
+        </div>
       </div>
-      <div class="form-group">
-        <label for="ssl_cf_key">Cloudflare Global API Key (Legacy)</label>
-        <input type="password" id="ssl_cf_key" class="form-control" placeholder="Global API Key" autocomplete="off">
+      <div class="col-sm-3">
+        <div class="form-group">
+          <label for="ssl_propagation_seconds">DNS Wait (sec)</label>
+          <input type="number" id="ssl_propagation_seconds" class="form-control" min="10" max="120" value="25">
+          <p class="help-block small">Propagation delay (10&ndash;120s)</p>
+        </div>
+      </div>
+      <div class="col-sm-3">
+        <div class="form-group">
+          <label style="display: block;">Mode</label>
+          <label class="checkbox-inline" style="margin-top: 6px;">
+            <input type="checkbox" id="ssl_staging_mode"> Staging (Test)
+          </label>
+        </div>
       </div>
     </div>
-    <a href="#ssl_advanced_cf" data-toggle="collapse" class="btn btn-link btn-xs" style="padding-left: 0; margin-bottom: 12px; display: inline-block;">Show/Hide Legacy Global API Key options</a>
 
-    <div>
-      <button class="btn btn-primary" onclick="save_ssl_settings(); return false;">Save Provisioning Settings</button>
-      <span id="ssl_settings_saved" style="margin-left: 15px; font-weight: bold; color: #3c763d; display: none;">Settings saved!</span>
+    <hr style="margin: 12px 0;">
+
+    <div class="form-group">
+      <label for="ssl_edit_provider">Configure Credentials For Provider</label>
+      <select id="ssl_edit_provider" class="form-control" style="max-width: 340px;" onchange="render_provider_fields()"></select>
+      <p id="ssl_provider_help" class="help-block small" style="margin-top: 6px;"></p>
+    </div>
+
+    <div id="ssl_provider_fields"></div>
+
+    <div style="margin-top: 14px;">
+      <button class="btn btn-primary" onclick="save_ssl_settings(); return false;">Save TLS Settings</button>
+      <button class="btn btn-default" onclick="test_ssl_provider(); return false;" style="margin-left: 8px;">Test Credentials</button>
+      <span id="ssl_settings_saved" style="margin-left: 14px; font-weight: bold;" class="text-success"></span>
     </div>
   </div>
 </div>
 
-<h3>Certificate status &amp; Per-Domain Setup</h3>
+<h3>Certificate Status &amp; Per-Domain Auth Method</h3>
 
-<p style="margin-top: 1.5em">Certificates expire after a period of time. All certificates will be automatically renewed 14 days prior to expiration according to the provisioning method configured per domain.</p>
+<p>Certificates auto-renew 14 days before expiration using each domain&rsquo;s selected provider below.</p>
 
-<table id="ssl_domains" class="table" style="margin-bottom: 2em; width: auto; display: none">
+<table id="ssl_domains" class="table" style="margin-bottom: 2em; display: none;">
   <thead>
     <tr>
       <th scope="col">Domain</th>
-      <th scope="col">Provisioning Method</th>
+      <th scope="col">Auth Provider</th>
       <th scope="col">Certificate Status</th>
       <th scope="col">Actions</th>
     </tr>
   </thead>
-  <tbody>
-  </tbody>
+  <tbody></tbody>
 </table>
 
+<h3 id="ssl_install_header">Manual Certificate Installation</h3>
 
-<h3 id="ssl_install_header">Install certificate</h3>
+<p>Generate a CSR and manually install a certificate from any CA.</p>
 
-<p>If you don't want to use our automatic Let's Encrypt integration, you can give any other certificate provider a try. You can generate the needed CSR below.</p>
+<div class="row" style="max-width: 48em;">
+  <div class="col-sm-6">
+    <div class="form-group">
+      <label for="ssldomain">Domain</label>
+      <select id="ssldomain" onchange="show_csr()" class="form-control"></select>
+    </div>
+  </div>
+  <div class="col-sm-6">
+    <div class="form-group">
+      <label for="sslcc">Country (optional)</label>
+      <select id="sslcc" onchange="show_csr()" class="form-control">
+        <option value="">(Select)</option>
+        {% for code, name in csr_country_codes %}
+          <option value="{{code}}">{{name}}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+</div>
 
-<p>Which domain are you getting a certificate for?</p>
-
-<p><select id="ssldomain" onchange="show_csr()" class="form-control" style="width: auto"></select></p>
-
-<p>(A multi-domain or wildcard certificate will be automatically applied to any domains it is valid for besides the one you choose above.)</p>
-
-<p>What country are you in? This is required by some TLS certificate providers. You may leave this blank if you know your TLS certificate provider doesn't require it.</p>
-
-<p><select id="sslcc" onchange="show_csr()" class="form-control" style="width: auto">
-	<option value="">(Select)</option>
-	{% for code, name in csr_country_codes %}
-		<option value="{{code}}">{{name}}</option>
-	{% endfor %}
-</select></p>
-
-<div id="csr_info" style="display: none">
-  <p>You will need to provide the certificate provider this Certificate Signing Request (CSR):</p>
-
+<div id="csr_info" style="display: none;">
+  <p>Certificate Signing Request (CSR):</p>
   <pre id="ssl_csr"></pre>
-
-  <p><small>The CSR is safe to share. It can only be used in combination with a secret key stored on this machine.</small></p>
-
-  <p>The certificate provider will then provide you with a TLS/SSL certificate. They may also provide you with an intermediate chain. Paste each separately into the boxes below:</p>
-
-  <p style="margin-bottom: .5em">TLS/SSL certificate:</p>
-  <p><textarea id="ssl_paste_cert" class="form-control" style="max-width: 40em; height: 8em" placeholder="-----BEGIN CERTIFICATE-----&#xA;stuff here&#xA;-----END CERTIFICATE-----"></textarea></p>
-
-  <p style="margin-bottom: .5em">TLS/SSL intermediate chain (if provided):</p>
-  <p><textarea id="ssl_paste_chain" class="form-control" style="max-width: 40em; height: 8em" placeholder="-----BEGIN CERTIFICATE-----&#xA;stuff here&#xA;-----END CERTIFICATE-----&#xA;-----BEGIN CERTIFICATE-----&#xA;more stuff here&#xA;-----END CERTIFICATE-----"></textarea></p>
-
-  <p>After you paste in the information, click the install button.</p>
-
-  <button class="btn-primary" onclick="install_cert()">Install</button>
+  <p style="margin-bottom: .5em">TLS/SSL Certificate:</p>
+  <p><textarea id="ssl_paste_cert" class="form-control" style="max-width: 44em; height: 8em" placeholder="-----BEGIN CERTIFICATE-----"></textarea></p>
+  <p style="margin-bottom: .5em">Intermediate Chain (optional):</p>
+  <p><textarea id="ssl_paste_chain" class="form-control" style="max-width: 44em; height: 8em" placeholder="-----BEGIN CERTIFICATE-----"></textarea></p>
+  <button class="btn btn-primary" onclick="install_cert()">Install Certificate</button>
 </div>
 
 <script>
+var ssl_providers_catalog = {};
+var ssl_current_settings = {};
+var ssl_poll_timer = null;
+
+function populate_provider_select($sel, includeDefaultOption) {
+  $sel.empty();
+  if (includeDefaultOption) {
+    $sel.append($('<option value="default"/>').text('Default (System)'));
+  }
+  var groups = {};
+  Object.keys(ssl_providers_catalog).forEach(function(key) {
+    var p = ssl_providers_catalog[key];
+    var g = p.group || 'Other';
+    if (!groups[g]) groups[g] = [];
+    groups[g].push({ key: key, label: p.label });
+  });
+  Object.keys(groups).forEach(function(gName) {
+    var $og = $('<optgroup/>').attr('label', gName);
+    groups[gName].forEach(function(item) {
+      $og.append($('<option/>').val(item.key).text(item.label));
+    });
+    $sel.append($og);
+  });
+}
+
+function render_provider_fields() {
+  var prov = $('#ssl_edit_provider').val() || 'cloudflare';
+  var pdef = ssl_providers_catalog[prov];
+  var $wrap = $('#ssl_provider_fields');
+  $wrap.empty();
+
+  if (!pdef) return;
+  $('#ssl_provider_help').text(pdef.help || (pdef.apt_pkg ? ('Uses Certbot plugin (' + pdef.apt_pkg + ').') : ''));
+
+  if (!pdef.fields || pdef.fields.length === 0) {
+    $wrap.append($('<p class="text-muted small"/>').text('This provider does not require API credentials.'));
+    return;
+  }
+
+  var savedCreds = (ssl_current_settings.credentials && ssl_current_settings.credentials[prov]) || {};
+  pdef.fields.forEach(function(f) {
+    var $fg = $('<div class="form-group"/>');
+    var fid = 'ssl_cred_' + prov + '_' + f.key;
+    $fg.append($('<label/>').attr('for', fid).text(f.label));
+
+    var savedVal = savedCreds[f.key] || '';
+    var $inp;
+    if (f.textarea) {
+      $inp = $('<textarea class="form-control ssl-cred-input" rows="4" autocomplete="off"/>');
+    } else {
+      $inp = $('<input class="form-control ssl-cred-input" autocomplete="off"/>').attr('type', f.secret ? 'password' : 'text');
+    }
+    $inp.attr('id', fid).attr('data-provider', prov).attr('data-key', f.key);
+    if (f.secret && savedVal) {
+      $inp.attr('placeholder', 'Saved (' + savedVal + ') — leave blank to keep');
+    } else {
+      $inp.attr('placeholder', f.placeholder || '');
+      if (!f.secret && savedVal) $inp.val(savedVal);
+    }
+    $fg.append($inp);
+    $wrap.append($fg);
+  });
+}
+
 function show_tls(keep_provisioning_shown) {
- api(
+  api(
     "/ssl/status",
     "GET",
-    {
-    },
+    {},
     function(res) {
-      // provisioning status
+      ssl_providers_catalog = res.providers || {};
+      ssl_current_settings = res.settings || {};
+
+      populate_provider_select($('#ssl_default_provider'), false);
+      populate_provider_select($('#ssl_edit_provider'), false);
+
+      var defProv = ssl_current_settings.default_provider || 'cloudflare';
+      $('#ssl_default_provider').val(defProv);
+      if (!$('#ssl_edit_provider').data('initialized')) {
+        $('#ssl_edit_provider').val(defProv).data('initialized', true);
+      }
+      $('#ssl_propagation_seconds').val(ssl_current_settings.propagation_seconds || 25);
+      $('#ssl_staging_mode').prop('checked', !!ssl_current_settings.staging);
+      render_provider_fields();
 
       if (!keep_provisioning_shown)
-        $('#ssl_provision').toggle(res.can_provision.length > 0)
+        $('#ssl_provision').toggle(true);
 
       $('#ssl_provision_p').toggle(res.can_provision.length > 0);
       if (res.can_provision.length > 0)
-          $('#ssl_provision_p span').text(res.can_provision.join(", "));
+        $('#ssl_provision_p span').text(res.can_provision.join(", "));
 
-      if (res.settings) {
-        $('#ssl_default_provider').val(res.settings.default_provider || 'cloudflare');
-        if (res.settings.has_token) {
-          $('#ssl_cf_token').attr('placeholder', 'Configured (' + res.settings.cloudflare_api_token + ')');
-        } else {
-          $('#ssl_cf_token').attr('placeholder', 'Enter Cloudflare API token');
-        }
-        if (res.settings.cloudflare_email) {
-          $('#ssl_cf_email').val(res.settings.cloudflare_email);
-        }
-        if (res.settings.has_key) {
-          $('#ssl_cf_key').attr('placeholder', 'Configured (' + res.settings.cloudflare_api_key + ')');
-        }
-      }
-
-      // certificate status
-      var domains = res.status;
+      var domains = res.status || [];
       var tb = $('#ssl_domains tbody');
-      tb.text('');
+      tb.empty();
       $('#ssldomain').html('<option value="">(select)</option>');
       $('#ssl_domains').show();
+
       for (var i = 0; i < domains.length; i++) {
-        var row = $("<tr><th scope='row' class='domain'><a href=''></a></th><td class='provider'></td><td class='status'></td> <td class='actions'><a href='#' onclick='return ssl_install(this);' class='btn btn-xs'>Install Certificate</a></td></tr>");
+        var d = domains[i];
+        var row = $("<tr><th scope='row' class='domain'><a target='_blank' rel='noopener'></a></th><td class='provider'></td><td class='status'></td><td class='actions'></td></tr>");
         tb.append(row);
-        row.attr('data-domain', domains[i].domain);
-        row.find('.domain a').text(domains[i].domain);
-        row.find('.domain a').attr('href', 'https://' + domains[i].domain);
+        row.attr('data-domain', d.domain);
+        row.find('.domain a').text(d.domain).attr('href', 'https://' + d.domain);
 
-        var pSelect = $("<select class='form-control input-sm domain-provider' style='width:auto' onchange='save_ssl_settings()'>" +
-          "<option value='default'>Default (System)</option>" +
-          "<option value='cloudflare'>Cloudflare DNS</option>" +
-          "<option value='http'>HTTP-01 Webroot</option>" +
-          "<option value='manual'>Manual (Disabled)</option>" +
-          "</select>");
+        var $pSel = $("<select class='form-control input-sm domain-provider' style='width:auto; max-width: 240px;' onchange='save_ssl_settings()'/>");
+        populate_provider_select($pSel, true);
         var currentProv = "default";
-        if (res.settings && res.settings.domains && res.settings.domains[domains[i].domain] && res.settings.domains[domains[i].domain].provider) {
-          currentProv = res.settings.domains[domains[i].domain].provider;
+        if (ssl_current_settings.domains && ssl_current_settings.domains[d.domain] && ssl_current_settings.domains[d.domain].provider) {
+          currentProv = ssl_current_settings.domains[d.domain].provider;
         }
-        pSelect.val(currentProv);
-        row.find('.provider').append(pSelect);
+        $pSel.val(currentProv);
+        row.find('.provider').append($pSel);
 
-        if (domains[i].status == "not-applicable") {
-          domains[i].status = "muted"; // text-muted css class
-          row.find('.actions a').remove(); // no actions applicable
-        }
-        row.addClass("text-" + domains[i].status);
-        row.find('.status').text(domains[i].text);
-        if (domains[i].status == "success") {
-          row.find('.actions a').addClass('btn-default').text('Replace Certificate');
-        } else {
-          row.find('.actions a').addClass('btn-primary').text('Install Certificate');
+        var st = d.status;
+        if (st == "not-applicable") st = "muted";
+        row.addClass("text-" + st);
+        row.find('.status').text(d.text);
+
+        if (d.status !== "not-applicable") {
+          var $provBtn = $("<button type='button' class='btn btn-xs btn-info' style='margin-right: 4px;'>Provision</button>");
+          (function(domName) {
+            $provBtn.click(function() { provision_tls_cert(domName, false); });
+          })(d.domain);
+          row.find('.actions').append($provBtn);
+
+          var $instBtn = $("<a href='#' onclick='return ssl_install(this);' class='btn btn-xs'/>")
+            .addClass(d.status == "success" ? 'btn-default' : 'btn-primary')
+            .text(d.status == "success" ? 'Replace' : 'Install');
+          row.find('.actions').append($instBtn);
         }
 
-        $('#ssldomain').append($('<option>').text(domains[i].domain));
+        $('#ssldomain').append($('<option>').text(d.domain));
       }
     });
 }
@@ -202,59 +285,76 @@ function save_ssl_settings() {
     }
   });
 
-  var postData = {
-    default_provider: $('#ssl_default_provider').val(),
-    domains_json: JSON.stringify(perDomain)
-  };
-
-  var token = $('#ssl_cf_token').val().trim();
-  if (token) postData.cloudflare_api_token = token;
-
-  var email = $('#ssl_cf_email').val().trim();
-  if (email) postData.cloudflare_email = email;
-
-  var key = $('#ssl_cf_key').val().trim();
-  if (key) postData.cloudflare_api_key = key;
+  var credUpdates = {};
+  var activeProv = $('#ssl_edit_provider').val();
+  credUpdates[activeProv] = {};
+  $('#ssl_provider_fields .ssl-cred-input').each(function() {
+    var k = $(this).attr('data-key');
+    var v = $(this).val();
+    if (v && v.trim() !== '') {
+      credUpdates[activeProv][k] = v.trim();
+    }
+  });
 
   api(
     "/ssl/settings",
     "POST",
-    postData,
+    {
+      default_provider: $('#ssl_default_provider').val(),
+      propagation_seconds: $('#ssl_propagation_seconds').val(),
+      staging: $('#ssl_staging_mode').prop('checked') ? '1' : '0',
+      domains_json: JSON.stringify(perDomain),
+      credentials_json: JSON.stringify(credUpdates)
+    },
     function(res) {
-      $('#ssl_settings_saved').stop(true, true).show().delay(2500).fadeOut();
-    }
-  );
+      $('#ssl_settings_saved').removeClass('text-danger').addClass('text-success').text('Settings saved!').stop(true, true).show().delay(2500).fadeOut();
+      show_tls(true);
+    },
+    function(err) {
+      $('#ssl_settings_saved').removeClass('text-success').addClass('text-danger').text('Save failed: ' + err).show();
+    });
+}
+
+function test_ssl_provider() {
+  var prov = $('#ssl_edit_provider').val();
+  $('#ssl_settings_saved').removeClass('text-danger text-success').text('Testing ' + prov + '...').show();
+  api(
+    "/ssl/test-provider",
+    "POST",
+    { provider: prov },
+    function(res) {
+      $('#ssl_settings_saved')
+        .removeClass('text-danger text-success')
+        .addClass(res.ok ? 'text-success' : 'text-danger')
+        .text(res.message)
+        .show();
+    },
+    function(err) {
+      $('#ssl_settings_saved').removeClass('text-success').addClass('text-danger').text(err || 'Test failed').show();
+    });
 }
 
 function ssl_install(elem) {
   var domain = $(elem).parents('tr').attr('data-domain');
   $('#ssldomain').val(domain);
   show_csr();
-  $('html, body').animate({ scrollTop: $('#ssl_install_header').offset().top - $('.navbar-fixed-top').height() - 20 })
+  $('html, body').animate({ scrollTop: $('#ssl_install_header').offset().top - 20 });
   return false;
 }
 
 function show_csr() {
- // Can't show a CSR until both inputs are entered.
- if ($('#ssldomain').val() == "") return;
- if ($('#sslcc').val() == "") return;
-
- // Scroll to it and fetch.
- $('#csr_info').slideDown();
- $('#ssl_csr').text('Loading...');
- api(
+  if ($('#ssldomain').val() == "") return;
+  $('#csr_info').slideDown();
+  $('#ssl_csr').text('Loading...');
+  api(
     "/ssl/csr/" + $('#ssldomain').val(),
     "POST",
-    {
-        countrycode: $('#sslcc').val()
-    },
-    function(data) {
-      $('#ssl_csr').text(data);
-    });
+    { countrycode: $('#sslcc').val() },
+    function(data) { $('#ssl_csr').text(data); });
 }
 
 function install_cert() {
- api(
+  api(
     "/ssl/install",
     "POST",
     {
@@ -264,76 +364,104 @@ function install_cert() {
     },
     function(status) {
       if (/^OK($|\n)/.test(status)) {
-        console.log(status)
-        show_modal_error("TLS Certificate Installation", "Certificate has been installed. Check that you have no connection problems to the domain.", function() { show_ssl(); $('#csr_info').slideUp(); });
+        show_modal_error("TLS Certificate Installation", "Certificate has been installed.", function() { show_tls(); $('#csr_info').slideUp(); });
       } else {
         show_modal_error("TLS Certificate Installation", status);
       }
     });
 }
 
-function provision_tls_cert() {
-  // Automatically provision any certs.
-  $('#ssl_provision_p .btn').attr('disabled', '1'); // prevent double-clicks
+function render_provision_requests(requests) {
+  $('#ssl_provision_result').empty();
+  if (!requests || requests.length === 0) {
+    $('#ssl_provision_result').append($('<p class="text-muted"/>').text('No domain certificates needed provisioning.'));
+    return;
+  }
+  for (var i = 0; i < requests.length; i++) {
+    var r = requests[i];
+    if (typeof r === "string") {
+      $('#ssl_provision_result').append($('<p class="small text-muted"/>').text(r));
+      continue;
+    }
+    if (r.result == "skipped") continue;
+    var n = $("<div class='panel panel-default'><div class='panel-heading'><strong/></div><div class='panel-body'><p class='res-msg'/><pre class='ssl-job-log'/></div></div>");
+    n.find('.panel-heading strong').text((r.domains || []).join(", "));
+    if (r.result == "error") {
+      n.find('.res-msg').addClass("text-danger").text("Provisioning failed.");
+    } else if (r.result == "staged") {
+      n.find('.res-msg').addClass("text-info").text("Dry-run (Staging) succeeded! Certificate was not installed.");
+    } else {
+      n.find('.res-msg').addClass("text-success").text("Certificate provisioned and installed!");
+    }
+    n.find('pre').text((r.log || []).join("\n"));
+    $('#ssl_provision_result').append(n);
+  }
+}
+
+function poll_provision_job(jobId) {
+  api(
+    "/ssl/provision/status/" + encodeURIComponent(jobId),
+    "GET",
+    {},
+    function(job) {
+      $('#ssl_job_progress').text((job.progress || []).join("\n"));
+      if (job.status === "running") {
+        ssl_poll_timer = setTimeout(function() { poll_provision_job(jobId); }, 2000);
+      } else {
+        $('#btn-provision-all, #btn-provision-staging').prop('disabled', false);
+        if (job.status === "error") {
+          $('#ssl_job_banner').removeClass('alert-info alert-success').addClass('alert-danger');
+          $('#ssl_job_title').text('Provisioning error: ' + (job.error || 'Unknown error'));
+        } else {
+          $('#ssl_job_banner').removeClass('alert-info alert-danger').addClass('alert-success');
+          $('#ssl_job_title').text('Provisioning finished at ' + (job.finished_at || '') + '.');
+          render_provision_requests(job.requests || []);
+          show_tls(true);
+        }
+      }
+    },
+    function() {
+      // Transient poll hiccup — retry once
+      ssl_poll_timer = setTimeout(function() { poll_provision_job(jobId); }, 3000);
+    },
+    null,
+    { quiet: true }
+  );
+}
+
+function provision_tls_cert(singleDomain, staging) {
+  if (ssl_poll_timer) clearTimeout(ssl_poll_timer);
+  $('#btn-provision-all, #btn-provision-staging').prop('disabled', true);
+  $('#ssl_provision_result').empty();
+  $('#ssl_job_banner').removeClass('alert-success alert-danger').addClass('alert-info').show();
+  $('#ssl_job_title').text('Running Let\u2019s Encrypt in background (no timeout)\u2026');
+  $('#ssl_job_progress').text('Starting job...');
+
+  var payload = { async: '1', staging: staging ? '1' : '0' };
+  if (singleDomain) {
+    payload.domain = singleDomain;
+    payload.force = '1';
+  }
+
   api(
     "/ssl/provision",
     "POST",
-    { },
-    function(status) {
-      // Clear last attempt.
-      $('#ssl_provision_result').text("");
-      may_reenable_provision_button = true;
-
-      // Nothing was done. There might also be problem domains, but we've already displayed those.
-      if (status.requests.length == 0) {
-        show_modal_error("TLS Certificate Provisioning", "There were no domain names to provision certificates for.");
-        // don't return - haven't re-enabled the provision button
+    payload,
+    function(res) {
+      if (res.job_id) {
+        poll_provision_job(res.job_id);
+      } else {
+        $('#btn-provision-all, #btn-provision-staging').prop('disabled', false);
+        $('#ssl_job_banner').hide();
+        render_provision_requests(res.requests || []);
+        show_tls(true);
       }
-
-      // Each provisioning API call returns zero or more "requests" which represent
-      // a request to Let's Encrypt for a single certificate. Normally there is just
-      // one request (for a single multi-domain certificate).
-      for (var i = 0; i < status.requests.length; i++) {
-        var r = status.requests[i];
-
-        if (r.result == "skipped") {
-          // not interested --- this domain wasn't in the table
-          // to begin with
-          continue;
-        }
-
-        // create an HTML block to display the results of this request
-        var n = $("<div><h4/><p/></div>");
-        $('#ssl_provision_result').append(n);
-
-        // plain log line
-        if (typeof r === "string") {
-          n.find("p").text(r);
-          continue;
-        }
-
-        // show a header only to disambiguate request blocks
-        if (status.requests.length > 0)
-          n.find("h4").text(r.domains.join(", "));
-
-        if (r.result == "error") {
-          n.find("p").addClass("text-danger").text(r.message);
-
-        } else if (r.result == "installed") {
-          n.find("p").addClass("text-success").text("The TLS certificate was provisioned and installed.");
-          setTimeout("show_tls(true)", 1); // update main table of certificate statuses, call with arg keep_provisioning_shown true so that we don't clear what we just outputted
-
-        }
-
-        // display the detailed log info in case of problems
-        var trace = $("<div class='small text-muted' style='margin-top: 1.5em'>Log:</div>");
-        n.append(trace);
-        for (var j = 0; j < r.log.length; j++)
-          trace.append($("<div/>").text(r.log[j]));
-      }
-
-      if (may_reenable_provision_button)
-        $('#ssl_provision_p .btn').removeAttr("disabled");
+    },
+    function(err) {
+      $('#btn-provision-all, #btn-provision-staging').prop('disabled', false);
+      $('#ssl_job_banner').removeClass('alert-info').addClass('alert-danger');
+      $('#ssl_job_title').text('Failed to start provisioning: ' + (err || 'Unknown error'));
     });
+  return false;
 }
 </script>

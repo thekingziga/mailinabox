@@ -11,90 +11,185 @@
 
         <link rel="stylesheet" href="/admin/assets/bootstrap/css/bootstrap.min.css">
         <style>
+            :root {
+              --bg-page: #f5f7fa;
+              --bg-surface: #ffffff;
+              --bg-subtle: #eef2f6;
+              --border-color: #dce3ec;
+              --text-main: #1b2430;
+              --text-muted: #5c6b7a;
+              --accent: #0f8ea8;
+              --accent-hover: #0b6f84;
+              --nav-bg: #0b1929;
+              --nav-border: #17304d;
+              --input-bg: #ffffff;
+              --code-bg: #eef3f8;
+            }
+
+            html[data-theme="dark"] {
+              --bg-page: #07131e;
+              --bg-surface: #0e1e2e;
+              --bg-subtle: #142a40;
+              --border-color: rgba(56, 200, 232, 0.22);
+              --text-main: #eaf4fc;
+              --text-muted: #98b3c9;
+              --accent: #19d3e8;
+              --accent-hover: #5ee6f5;
+              --nav-bg: #050f19;
+              --nav-border: rgba(56, 200, 232, 0.24);
+              --input-bg: #091724;
+              --code-bg: #091826;
+            }
+
             body {
               overflow-y: scroll;
-              padding-bottom: 20px;
+              padding-bottom: 32px;
+              background-color: var(--bg-page);
+              color: var(--text-main);
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             }
 
-            p {
-              margin-bottom: 1.25em;
-            }
-
-            h1, h2, h3, h4 {
-              font-family: sans-serif;
-              font-weight: bold;
-            }
-
-            h2 {
-              margin: 1em 0;
-            }
-
+            p { margin-bottom: 1.1em; }
+            h1, h2, h3, h4 { font-weight: 700; color: var(--text-main); }
+            h2 { margin: 0.7em 0 0.8em; }
             h3 {
-              font-size: 130%;
-              border-bottom: 1px solid black;
-              padding-bottom: 3px;
-              margin-bottom: 13px;
-              margin-top: 30px;
+              font-size: 125%;
+              border-bottom: 1px solid var(--border-color);
+              padding-bottom: 6px;
+              margin-bottom: 14px;
+              margin-top: 26px;
             }
-            .panel-heading h3 {
-              border: none;
-              padding: 0;
-              margin: 0;
+            .panel-heading h3 { border: none; padding: 0; margin: 0; }
+            h4 { font-size: 108%; margin-bottom: 10px; margin-top: 16px; }
+            h4:first-child { margin-top: 4px; }
+
+            a { color: var(--accent); }
+            a:hover { color: var(--accent-hover); }
+
+            .navbar-inverse {
+              background-color: var(--nav-bg);
+              border-color: var(--nav-border);
+            }
+            .navbar-inverse .navbar-brand { color: #ffffff; font-weight: 700; }
+            .navbar-inverse .navbar-nav > li > a { color: #c7d9ea; }
+            .navbar-inverse .navbar-nav > li > a:hover,
+            .navbar-inverse .navbar-nav > .open > a { color: #ffffff; background-color: rgba(25, 211, 232, 0.14) !important; }
+
+            .panel {
+              background-color: var(--bg-surface);
+              border-color: var(--border-color);
+              border-radius: 8px;
+              box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+            }
+            .panel-default > .panel-heading {
+              background-color: var(--bg-subtle);
+              color: var(--text-main);
+              border-color: var(--border-color);
+            }
+            .panel-primary { border-color: var(--accent); }
+            .panel-primary > .panel-heading {
+              background-color: rgba(25, 211, 232, 0.14);
+              color: var(--text-main);
+              border-color: var(--border-color);
+            }
+            .panel-info > .panel-heading {
+              background-color: rgba(25, 211, 232, 0.12);
+              color: var(--text-main);
+              border-color: var(--border-color);
+            }
+            .panel-warning > .panel-heading {
+              background-color: rgba(240, 173, 78, 0.16);
+              color: var(--text-main);
+              border-color: var(--border-color);
+            }
+            .panel-danger > .panel-heading {
+              background-color: rgba(217, 83, 79, 0.18);
+              color: var(--text-main);
+              border-color: var(--border-color);
             }
 
-            h4 {
-              font-size: 110%;
-              margin-bottom: 13px;
-              margin-top: 18px;
+            .table > thead > tr > th,
+            .table > tbody > tr > td,
+            .table > tbody > tr > th {
+              border-color: var(--border-color);
             }
-            h4:first-child {
-              margin-top: 6px;
-            }
-
-            .admin_panel {
-              display: none;
+            .alias-domain-hdr th {
+              background-color: var(--bg-subtle) !important;
             }
 
-            table.table {
-              margin: 1.5em 0;
+            .form-control {
+              background-color: var(--input-bg);
+              color: var(--text-main);
+              border-color: var(--border-color);
+            }
+            .form-control:focus {
+              border-color: var(--accent);
+              box-shadow: 0 0 0 2px rgba(25, 211, 232, 0.2);
+            }
+            .form-control[readonly], .form-control[disabled] {
+              background-color: var(--bg-subtle);
+              color: var(--text-muted);
             }
 
-            ol li {
-              margin-bottom: 1em;
+            .text-muted, .help-block { color: var(--text-muted) !important; }
+            code, pre {
+              background-color: var(--code-bg);
+              color: var(--text-main);
+              border-color: var(--border-color);
             }
+            hr { border-color: var(--border-color); }
 
+            html[data-theme="dark"] .dropdown-menu {
+              background-color: var(--bg-surface);
+              border-color: var(--border-color);
+            }
+            html[data-theme="dark"] .dropdown-menu > li > a { color: var(--text-main); }
+            html[data-theme="dark"] .dropdown-menu > li > a:hover { background-color: var(--bg-subtle); color: #ffffff; }
+            html[data-theme="dark"] .dropdown-menu .divider { background-color: var(--border-color); }
+            html[data-theme="dark"] .modal-content { background-color: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-color); }
+            html[data-theme="dark"] .modal-header, html[data-theme="dark"] .modal-footer { border-color: var(--border-color); }
+            html[data-theme="dark"] .close { color: var(--text-main); opacity: 0.75; text-shadow: none; }
+            html[data-theme="dark"] .btn-default { background-color: var(--bg-subtle); color: var(--text-main); border-color: var(--border-color); }
+            html[data-theme="dark"] .btn-default:hover { background-color: #1c3a56; color: #ffffff; }
+            html[data-theme="dark"] .alert-info { background-color: rgba(25, 211, 232, 0.12); border-color: rgba(25, 211, 232, 0.3); color: var(--text-main); }
+            html[data-theme="dark"] .alert-warning { background-color: rgba(240, 173, 78, 0.14); border-color: rgba(240, 173, 78, 0.35); color: #ffe2b3; }
+            html[data-theme="dark"] .alert-danger { background-color: rgba(217, 83, 79, 0.16); border-color: rgba(217, 83, 79, 0.35); color: #ffc6c4; }
+            html[data-theme="dark"] .alert-success { background-color: rgba(46, 160, 67, 0.16); border-color: rgba(46, 160, 67, 0.35); color: #c4f7cf; }
+            html[data-theme="dark"] .progress { background-color: var(--bg-subtle); }
+
+            .admin_panel { display: none; }
+            table.table { margin: 1.2em 0; }
             .if-logged-in { display: none; }
             .if-logged-in-admin { display: none; }
 
-      /* The below only gets used if it is supported */
-      @media (prefers-color-scheme: dark) {
-        /* Invert invert lightness but not hue */
-        html {
-          filter: invert(100%) hue-rotate(180deg);
-        }
-
-        /* Override Bootstrap theme here to give more contrast. The black turns to white by the filter. */
-        .form-control {
-          color: black !important;
-        }
-
-        /* Revert the invert for the navbar */
-        button, div.navbar {
-          filter: invert(100%) hue-rotate(180deg);
-        }
-
-        /* Revert the revert for the dropdowns */
-        ul.dropdown-menu {
-          filter: invert(100%) hue-rotate(180deg);
-        }
-      }
+            #ajax_loading_bar {
+              display: none;
+              position: fixed;
+              top: 0;
+              left: 0;
+              width: 100%;
+              height: 3px;
+              z-index: 100000;
+              background: linear-gradient(90deg, transparent, var(--accent), transparent);
+              animation: miab-pulse 1.1s infinite linear;
+            }
+            @keyframes miab-pulse {
+              0% { opacity: 0.35; }
+              50% { opacity: 1; }
+              100% { opacity: 0.35; }
+            }
         </style>
-        <link rel="stylesheet" href="/admin/assets/bootstrap/css/bootstrap-theme.min.css">
+        <script>
+          (function() {
+            var saved = null;
+            try { saved = localStorage.getItem('miab-theme'); } catch (e) {}
+            var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            document.documentElement.setAttribute('data-theme', saved || (prefersDark ? 'dark' : 'light'));
+          })();
+        </script>
     </head>
     <body>
-
-    <!--[if lt IE 8]><p>Internet Explorer version 8 or any modern web browser is required to use this website, sorry.<![endif]-->
-    <!--[if gt IE 7]><!-->
+    <div id="ajax_loading_bar"></div>
 
     <div class="navbar navbar-inverse navbar-static-top" role="navigation">
       <div class="container">
@@ -105,168 +200,165 @@
             <span class="icon-bar"></span>
             <span class="icon-bar"></span>
           </button>
-          <a class="navbar-brand" href="#">{{hostname}}</a>
+          <a class="navbar-brand" href="/admin/" onclick="show_panel('welcome'); return false;">{{hostname}}</a>
         </div>
         <div class="navbar-collapse collapse">
           <ul class="nav navbar-nav">
+            <li class="if-logged-in-admin"><a href="/admin/" onclick="show_panel('welcome'); return false;">Dashboard</a></li>
             <li class="dropdown if-logged-in-admin">
               <a href="#" class="dropdown-toggle" data-toggle="dropdown">System <b class="caret"></b></a>
               <ul class="dropdown-menu">
-                <li><a href="#system_status">Status Checks</a></li>
-                <li><a href="#tls">TLS (SSL) Certificates</a></li>
-                <li><a href="#system_backup">Backup Status</a></li>
+                <li><a href="/admin/status" onclick="show_panel('system_status'); return false;">Status Checks</a></li>
+                <li><a href="/admin/tls" onclick="show_panel('tls'); return false;">TLS (SSL) Certificates</a></li>
+                <li><a href="/admin/backups" onclick="show_panel('system_backup'); return false;">Backups &amp; Downloads</a></li>
                 <li class="divider"></li>
-                <li class="dropdown-header">Advanced Pages</li>
-                <li><a href="#custom_dns">Custom DNS</a></li>
-                <li><a href="#external_dns">External DNS</a></li>
-                <li><a href="#munin">Munin Monitoring</a></li>
+                <li class="dropdown-header">DNS Management</li>
+                <li><a href="/admin/dns/external" onclick="show_panel('external_dns'); return false;">External DNS (Cloudflare)</a></li>
+                <li><a href="/admin/dns/custom" onclick="show_panel('custom_dns'); return false;">Custom DNS</a></li>
               </ul>
             </li>
-            <li><a href="#mail-guide" class="if-logged-in-not-admin">Mail</a></li>
+            <li><a href="/admin/mail-guide" class="if-logged-in-not-admin" onclick="show_panel('mail-guide'); return false;">Mail</a></li>
             <li class="dropdown if-logged-in-admin">
               <a href="#" class="dropdown-toggle" data-toggle="dropdown">Mail &amp; Users <b class="caret"></b></a>
               <ul class="dropdown-menu">
-                <li><a href="#mail-guide">Instructions</a></li>
-                <li><a href="#users">Users</a></li>
-                <li><a href="#aliases">Aliases</a></li>
+                <li><a href="/admin/mail-guide" onclick="show_panel('mail-guide'); return false;">Instructions</a></li>
+                <li><a href="/admin/users" onclick="show_panel('users'); return false;">Users</a></li>
+                <li><a href="/admin/aliases" onclick="show_panel('aliases'); return false;">Aliases</a></li>
                 <li class="divider"></li>
-                <li class="dropdown-header">Your Account</li>
-                <li><a href="#mfa">Two-Factor Authentication</a></li>
+                <li class="dropdown-header">Account Security</li>
+                <li><a href="/admin/mfa" onclick="show_panel('mfa'); return false;">Passkeys &amp; 2FA</a></li>
               </ul>
             </li>
-            <li><a href="#sync_guide" class="if-logged-in">Contacts/Calendar</a></li>
-            <li><a href="#web" class="if-logged-in-admin">Web</a></li>
+            <li><a href="/admin/sync" class="if-logged-in" onclick="show_panel('sync_guide'); return false;">Contacts/Calendar</a></li>
+            <li><a href="/admin/web" class="if-logged-in-admin" onclick="show_panel('web'); return false;">Web</a></li>
           </ul>
           <ul class="nav navbar-nav navbar-right">
-            <li class="if-logged-in"><a href="#" onclick="do_logout(); return false;" style="color: white">Log out</a></li>
+            <li><a href="#" id="theme-toggle-btn" onclick="toggle_theme(); return false;" title="Toggle Dark/Light Theme">Theme</a></li>
+            <li class="if-logged-in"><a href="#" onclick="do_logout(); return false;" style="color: #fff;">Log out</a></li>
           </ul>
-        </div><!--/.navbar-collapse -->
+        </div>
       </div>
     </div>
 
     <div class="container">
-      <div id="panel_welcome" class="admin_panel">
-      {% include "welcome.html" %}
-      </div>
-
-      <div id="panel_system_status" class="admin_panel">
-      {% include "system-status.html" %}
-      </div>
-
-      <div id="panel_system_backup" class="admin_panel">
-      {% include "system-backup.html" %}
-      </div>
-
-      <div id="panel_external_dns" class="admin_panel">
-      {% include "external-dns.html" %}
-      </div>
-
-      <div id="panel_custom_dns" class="admin_panel">
-      {% include "custom-dns.html" %}
-      </div>
-
-      <div id="panel_mfa" class="admin_panel">
-      {% include "mfa.html" %}
-      </div>
-
-      <div id="panel_login" class="admin_panel">
-      {% include "login.html" %}
-      </div>
-
-      <div id="panel_mail-guide" class="admin_panel">
-      {% include "mail-guide.html" %}
-      </div>
-
-      <div id="panel_users" class="admin_panel">
-      {% include "users.html" %}
-      </div>
-
-      <div id="panel_aliases" class="admin_panel">
-      {% include "aliases.html" %}
-      </div>
-
-      <div id="panel_sync_guide" class="admin_panel">
-      {% include "sync-guide.html" %}
-      </div>
-
-      <div id="panel_web" class="admin_panel">
-      {% include "web.html" %}
-      </div>
-
-      <div id="panel_tls" class="admin_panel">
-      {% include "ssl.html" %}
-      </div>
-
-      <div id="panel_munin" class="admin_panel">
-      {% include "munin.html" %}
-      </div>
+      <div id="panel_welcome" class="admin_panel">{% include "welcome.html" %}</div>
+      <div id="panel_system_status" class="admin_panel">{% include "system-status.html" %}</div>
+      <div id="panel_system_backup" class="admin_panel">{% include "system-backup.html" %}</div>
+      <div id="panel_external_dns" class="admin_panel">{% include "external-dns.html" %}</div>
+      <div id="panel_custom_dns" class="admin_panel">{% include "custom-dns.html" %}</div>
+      <div id="panel_mfa" class="admin_panel">{% include "mfa.html" %}</div>
+      <div id="panel_login" class="admin_panel">{% include "login.html" %}</div>
+      <div id="panel_mail-guide" class="admin_panel">{% include "mail-guide.html" %}</div>
+      <div id="panel_users" class="admin_panel">{% include "users.html" %}</div>
+      <div id="panel_aliases" class="admin_panel">{% include "aliases.html" %}</div>
+      <div id="panel_sync_guide" class="admin_panel">{% include "sync-guide.html" %}</div>
+      <div id="panel_web" class="admin_panel">{% include "web.html" %}</div>
+      <div id="panel_tls" class="admin_panel">{% include "ssl.html" %}</div>
 
       <hr>
-
-      <footer>
-        <p>This is a <a href="https://mailinabox.email">Mail-in-a-Box</a>.</p>
+      <footer class="small text-muted">
+        <p>Powered by <a href="https://github.com/thekingziga/mailinabox" target="_blank" rel="noopener">TheKingZiga Mail-in-a-Box</a>.</p>
       </footer>
-    </div> <!-- /container -->
+    </div>
 
-        <div id="ajax_loading_indicator" style="display: none; position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 100000; text-align: center; background-color: rgba(255,255,255,.75)">
-          <div style="margin: 20% auto">
-            <div><span class="fa fa-spinner fa-pulse"></span></div>
-            <div>Loading...</div>
+    <div id="global_modal" class="modal fade" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="errorModalTitle">
+      <div class="modal-dialog modal-sm">
+        <div class="modal-content">
+          <div class="modal-header">
+            <button type="button" class="close" data-dismiss="modal" aria-label="Close Dialog">&times;</button>
+            <h4 class="modal-title" id="errorModalTitle"> </h4>
+          </div>
+          <div class="modal-body"><p> </p></div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-default" data-dismiss="modal">OK</button>
+            <button type="button" class="btn btn-danger" data-dismiss="modal">Yes</button>
           </div>
         </div>
+      </div>
+    </div>
 
-        <div id="global_modal" class="modal fade" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="errorModalTitle">
-          <div class="modal-dialog modal-sm">
-            <div class="modal-content">
-              <div class="modal-header">
-                <button type="button" class="close" data-dismiss="modal" aria-label="Close Dialog">&times;</button>
-                <h4 class="modal-title" id="errorModalTitle"> </h4>
-              </div>
-              <div class="modal-body">
-                <p> </p>
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-default" data-dismiss="modal">OK</button>
-                <button type="button" class="btn btn-danger" data-dismiss="modal">Yes</button>
-              </div>
-            </div>
-          </div>
-        </div>
+    <script src="/admin/assets/jquery.min.js"></script>
+    <script src="/admin/assets/bootstrap/js/bootstrap.min.js"></script>
 
-        <script src="/admin/assets/jquery.min.js"></script>
-        <script src="/admin/assets/bootstrap/js/bootstrap.min.js"></script>
-
-        <script>
+    <script>
 var global_modal_state = null;
 var global_modal_funcs = null;
 
+var PANEL_TO_PATH = {
+  'welcome': '/admin/',
+  'system_status': '/admin/status',
+  'tls': '/admin/tls',
+  'system_backup': '/admin/backups',
+  'users': '/admin/users',
+  'aliases': '/admin/aliases',
+  'external_dns': '/admin/dns/external',
+  'custom_dns': '/admin/dns/custom',
+  'mfa': '/admin/mfa',
+  'web': '/admin/web',
+  'sync_guide': '/admin/sync',
+  'mail-guide': '/admin/mail-guide'
+};
+
+var PATH_TO_PANEL = {
+  '/admin': 'welcome',
+  '/admin/': 'welcome',
+  '/admin/dashboard': 'welcome',
+  '/admin/status': 'system_status',
+  '/admin/tls': 'tls',
+  '/admin/backups': 'system_backup',
+  '/admin/users': 'users',
+  '/admin/aliases': 'aliases',
+  '/admin/dns': 'external_dns',
+  '/admin/dns/external': 'external_dns',
+  '/admin/dns/custom': 'custom_dns',
+  '/admin/mfa': 'mfa',
+  '/admin/web': 'web',
+  '/admin/sync': 'sync_guide',
+  '/admin/mail-guide': 'mail-guide'
+};
+
+function update_theme_button() {
+  var t = document.documentElement.getAttribute('data-theme') || 'dark';
+  $('#theme-toggle-btn').text(t === 'dark' ? '☀ Light' : '☾ Dark');
+}
+
+function toggle_theme() {
+  var cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  var next = (cur === 'dark') ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('miab-theme', next); } catch (e) {}
+  update_theme_button();
+}
+
+function get_requested_panel_from_url() {
+  if (window.location.hash && window.location.hash.length > 1) {
+    return window.location.hash.substring(1);
+  }
+  var p = window.location.pathname.replace(/\/+$/, '') || '/admin';
+  if (PATH_TO_PANEL[p]) return PATH_TO_PANEL[p];
+  if (PATH_TO_PANEL[window.location.pathname]) return PATH_TO_PANEL[window.location.pathname];
+  return 'welcome';
+}
+
 $(function() {
-  $('#global_modal').on('shown.bs.modal', function (e) {
-    // set focus to first input in the global modal's body
+  update_theme_button();
+  $('#global_modal').on('shown.bs.modal', function () {
     var input = $('#global_modal .modal-body input');
     if (input.length > 0) $(input[0]).focus();
-  })
-  $('#global_modal .btn-danger').click(function() {
-    // Don't take action now. Wait for the modal to be totally hidden
-    // so that we don't attempt to show another modal while this one
-    // is closing.
-    global_modal_state = 0; // OK
-  })
-  $('#global_modal .btn-default').click(function() {
-    global_modal_state = 1; // Cancel
-  })
-  $('#global_modal').on('hidden.bs.modal', function (e) {
-    // do the cancel function
-    if (global_modal_state == null) global_modal_state = 1; // cancel if the user hit ESC or clicked outside of the modal
+  });
+  $('#global_modal .btn-danger').click(function() { global_modal_state = 0; });
+  $('#global_modal .btn-default').click(function() { global_modal_state = 1; });
+  $('#global_modal').on('hidden.bs.modal', function () {
+    if (global_modal_state == null) global_modal_state = 1;
     if (global_modal_funcs && global_modal_funcs[global_modal_state])
       global_modal_funcs[global_modal_state]();
-  })
-})
+  });
+});
 
 function show_modal_error(title, message, callback) {
   $('#global_modal h4').text(title);
   $('#global_modal .modal-body').html("<p/>");
-  if (typeof question == 'string') {
+  if (typeof message == 'string') {
     $('#global_modal p').text(message);
     $('#global_modal .modal-dialog').addClass("modal-sm");
   } else {
@@ -278,7 +370,7 @@ function show_modal_error(title, message, callback) {
   global_modal_funcs = [callback, callback];
   global_modal_state = null;
   $('#global_modal').modal({});
-  return false; // handy when called from onclick
+  return false;
 }
 
 function show_modal_confirm(title, question, verb, yes_callback, cancel_callback) {
@@ -301,136 +393,104 @@ function show_modal_confirm(title, question, verb, yes_callback, cancel_callback
   global_modal_funcs = [yes_callback, cancel_callback];
   global_modal_state = null;
   $('#global_modal').modal({});
-  return false; // handy when called from onclick
+  return false;
 }
 
 var ajax_num_executing_requests = 0;
-function ajax_with_indicator(options) {
-  setTimeout("if (ajax_num_executing_requests > 0) $('#ajax_loading_indicator').fadeIn()", 100);
+function ajax_with_indicator(options, quiet) {
+  if (!quiet) {
+    ajax_num_executing_requests++;
+    $('#ajax_loading_bar').show();
+  }
   function hide_loading_indicator() {
-    ajax_num_executing_requests--;
-    if (ajax_num_executing_requests == 0)
-      $('#ajax_loading_indicator').stop(true).hide(); // stop() prevents an ongoing fade from causing the thing to be shown again after this call
+    if (!quiet) {
+      ajax_num_executing_requests = Math.max(0, ajax_num_executing_requests - 1);
+      if (ajax_num_executing_requests == 0) $('#ajax_loading_bar').hide();
+    }
   }
   var old_success = options.success;
   var old_error = options.error;
   options.success = function(data) {
     hide_loading_indicator();
-    if (data.status == "error")
-      show_modal_error("Error", data.message);
+    if (data && data.status == "error")
+      show_modal_error("Error", data.message || data.reason || "Error");
     else if (old_success)
       old_success(data);
   };
   options.error = function(jqxhr) {
     hide_loading_indicator();
     if (!old_error)
-      show_modal_error("Error", "Something went wrong, sorry.")
+      show_modal_error("Error", "Something went wrong, sorry.");
     else
       old_error(jqxhr.responseText, jqxhr);
   };
-  ajax_num_executing_requests++;
   $.ajax(options);
-  return false; // handy when called from onclick
+  return false;
 }
 
 var api_credentials = null;
-function api(url, method, data, callback, callback_error, headers) {
-  // from http://www.webtoolkit.info/javascript-base64.html
-  function base64encode(input) {
-    _keyStr = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-    var output = "";
-    var chr1, chr2, chr3, enc1, enc2, enc3, enc4;
-    var i = 0;
-    while (i < input.length) {
-        chr1 = input.charCodeAt(i++);
-        chr2 = input.charCodeAt(i++);
-        chr3 = input.charCodeAt(i++);
-        enc1 = chr1 >> 2;
-        enc2 = ((chr1 & 3) << 4) | (chr2 >> 4);
-        enc3 = ((chr2 & 15) << 2) | (chr3 >> 6);
-        enc4 = chr3 & 63;
-        if (isNaN(chr2)) {
-            enc3 = enc4 = 64;
-        } else if (isNaN(chr3)) {
-            enc4 = 64;
-        }
-        output = output +
-        _keyStr.charAt(enc1) + _keyStr.charAt(enc2) +
-        _keyStr.charAt(enc3) + _keyStr.charAt(enc4);
-    }
-
-    return output;
+function api(url, method, data, callback, callback_error, headers, extraOpts) {
+  function utf8ToBase64(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
   }
 
   function default_error(text, xhr) {
-    if (xhr.status != 403) // else handled below
-      show_modal_error("Error", "Something went wrong, sorry.")
+    if (xhr.status != 403)
+      show_modal_error("Error", text || "Something went wrong, sorry.");
   }
 
+  var quiet = !!(extraOpts && extraOpts.quiet);
   ajax_with_indicator({
     url: "/admin" + url,
     method: method,
     cache: false,
     data: data,
     headers: headers,
-    // the custom DNS api sends raw POST/PUT bodies --- prevent URL-encoding
     processData: typeof data != "string",
     mimeType: typeof data == "string" ? "text/plain; charset=ascii" : null,
-
     beforeSend: function(xhr) {
-      // We don't store user credentials in a cookie to avoid the hassle of CSRF
-      // attacks. The Authorization header only gets set in our AJAX calls triggered
-      // by user actions.
       if (api_credentials)
-        xhr.setRequestHeader(
-          'Authorization',
-          'Basic ' + base64encode(api_credentials.username + ':' + api_credentials.session_key));
+        xhr.setRequestHeader('Authorization', 'Basic ' + utf8ToBase64(api_credentials.username + ':' + api_credentials.session_key));
     },
     success: callback,
     error: callback_error || default_error,
     statusCode: {
-      403: function(xhr) {
-        // Credentials are no longer valid. Try to login again.
+      403: function() {
         var p = current_panel;
         clear_credentials();
-        show_panel('login');
+        show_panel('login', true);
         show_hide_menus();
         switch_back_to_panel = p;
       }
     }
-  })
+  }, quiet);
 }
 
 var current_panel = null;
 var switch_back_to_panel = null;
 
 function clear_credentials() {
-  // Forget the token.
   api_credentials = null;
-  if (typeof localStorage != 'undefined')
-    localStorage.removeItem("miab-cp-credentials");
-  if (typeof sessionStorage != 'undefined')
-    sessionStorage.removeItem("miab-cp-credentials");
+  if (typeof localStorage != 'undefined') localStorage.removeItem("miab-cp-credentials");
+  if (typeof sessionStorage != 'undefined') sessionStorage.removeItem("miab-cp-credentials");
 }
 
 function do_logout() {
-  // Clear the session from the backend.
-  api("/logout", "POST");
-
-  // Remove locally stored credentials
+  api("/logout", "POST", {}, null, null, null, { quiet: true });
   clear_credentials();
-
-  // Return to the start.
-  show_panel('login');
-
-  // Reset menus.
+  show_panel('login', true);
   show_hide_menus();
 }
 
-function show_panel(panelid) {
-  if (panelid.getAttribute) {
-    // we might be passed an HTMLElement <a>.
+function show_panel(panelid, skipPush) {
+  if (panelid && panelid.getAttribute) {
     panelid = panelid.getAttribute('href').substring(1);
+  }
+  if (!panelid || !document.getElementById('panel_' + panelid)) {
+    panelid = 'welcome';
   }
 
   $('.admin_panel').hide();
@@ -440,37 +500,43 @@ function show_panel(panelid) {
 
   current_panel = panelid;
   switch_back_to_panel = null;
+
+  if (!skipPush && window.history && window.history.pushState && PANEL_TO_PATH[panelid]) {
+    var targetPath = PANEL_TO_PATH[panelid];
+    if (window.location.pathname !== targetPath || window.location.hash) {
+      window.history.pushState({ panel: panelid }, '', targetPath);
+    }
+  }
 }
 
+window.onpopstate = function() {
+  if (api_credentials != null) {
+    show_panel(get_requested_panel_from_url(), true);
+  }
+};
+
 window.onhashchange = function() {
-  var panelid = window.location.hash.substring(1);
-  show_panel(panelid);
+  if (api_credentials != null && window.location.hash) {
+    show_panel(window.location.hash.substring(1));
+  }
 };
 
 $(function() {
-  // Recall saved user credentials.
   try {
     if (typeof sessionStorage != 'undefined' && sessionStorage.getItem("miab-cp-credentials"))
       api_credentials = JSON.parse(sessionStorage.getItem("miab-cp-credentials"));
     else if (typeof localStorage != 'undefined' && localStorage.getItem("miab-cp-credentials"))
       api_credentials = JSON.parse(localStorage.getItem("miab-cp-credentials"));
-  } catch (_) {
-  }
+  } catch (_) {}
 
-  // Toggle menu state.
   show_hide_menus();
 
-  // Recall what the user was last looking at.
-  if (api_credentials != null && window.location.hash) {
-    var panelid = window.location.hash.substring(1);
-    show_panel(panelid);
-  } else if (api_credentials != null) {
-    show_panel('welcome');
+  if (api_credentials != null) {
+    show_panel(get_requested_panel_from_url(), false);
   } else {
-    show_panel('login');
+    show_panel('login', true);
   }
-})
-
-        </script>
+});
+    </script>
     </body>
 </html>

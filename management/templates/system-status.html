@@ -11,13 +11,13 @@
   padding-top: 0;
 }
 #system-checks .status-error td, .summary-error {
-  color: #733;
+  color: #c9302c;
 }
 #system-checks .status-warning td, .summary-warning {
-  color: #770;
+  color: #b58105;
 }
 #system-checks .status-ok td, .summary-ok {
-  color: #040;
+  color: #2e7d32;
 }
 #system-checks div.extra {
   display: none;
@@ -34,44 +34,94 @@
   font-family: monospace;
   white-space: pre-wrap;
 }
+.status-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.status-toggle-card {
+  margin-bottom: 14px;
+}
+.status-toggle-card .checkbox {
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
 </style>
 
 <div class="row">
-	<div class="col-md-push-9 col-md-3">
+  <div class="col-md-push-8 col-md-4">
 
-<div id="system-reboot-required" style="display: none; margin-bottom: 1em;">
-	<button type="button" class="btn btn-danger" onclick="confirm_reboot(); return false;">Reboot Box</button>
-	<div>No reboot is necessary.</div>
-</div>
+    <div class="panel panel-default status-toggle-card">
+      <div class="panel-heading"><strong>DNS &amp; Check Overrides</strong></div>
+      <div class="panel-body">
+        <div class="checkbox">
+          <label>
+            <input type="checkbox" id="toggle-external-dns" onchange="save_status_flags()">
+            <strong>External DNS Mode (Cloudflare)</strong>
+          </label>
+          <p class="help-block small" style="margin: 2px 0 10px 20px;">
+            Skips the public port 53 (<code>nsd4</code>) check and hides <code>ns1/ns2</code> nameserver warnings when Cloudflare or another external host serves your DNS.
+          </p>
+        </div>
 
-<div id="system-privacy-setting" style="display: none">
-	<div><a onclick="return enable_privacy(!current_privacy_setting)" href="#"><span>Enable/Disable</span> New-Version Check</a></div>
-	<p style="line-height: 125%"><small>(When enabled, status checks phone-home to check for a new release of Mail-in-a-Box.)</small></p>
-</div>
+        <div class="checkbox">
+          <label>
+            <input type="checkbox" id="toggle-external-dnssec" onchange="save_status_flags()">
+            <strong>External DNSSEC (Cloudflare)</strong>
+          </label>
+          <p class="help-block small" style="margin: 2px 0 6px 20px;">
+            Accepts DNSSEC managed externally (e.g. Cloudflare DNSSEC) instead of comparing public DS records against MiaB&rsquo;s local NSD keys.
+          </p>
+        </div>
 
-	</div> <!-- /col -->
-	<div class="col-md-pull-3 col-md-8">
+        <span id="status-flags-saved" class="text-success small" style="display: none; font-weight: bold;">Saved! Re-running checks&hellip;</span>
+      </div>
+    </div>
 
-          <div id="system-checks-summary">
-          </div>
+    <div class="panel panel-default status-toggle-card">
+      <div class="panel-heading"><strong>System Controls</strong></div>
+      <div class="panel-body">
+        <div id="system-reboot-required" style="display: none; margin-bottom: 12px;">
+          <button type="button" class="btn btn-danger btn-sm" onclick="confirm_reboot(); return false;">Reboot Box</button>
+          <div class="text-muted small">No reboot is necessary.</div>
+        </div>
 
-<table id="system-checks" class="table" style="max-width: 60em">
-  <thead>
-  </thead>
-  <tbody>
-  </tbody>
-</table>
+        <div id="system-privacy-setting" style="display: none;">
+          <div><a onclick="return enable_privacy(!current_privacy_setting)" href="#"><span>Enable/Disable</span> Official Release Check</a></div>
+          <p class="small text-muted" style="line-height: 130%; margin-top: 4px; margin-bottom: 0;">When enabled, status checks compare your fork against official <code>mail-in-a-box/mailinabox</code> releases on GitHub.</p>
+        </div>
+      </div>
+    </div>
 
-	</div> <!-- /col -->
+  </div> <!-- /col -->
+
+  <div class="col-md-pull-4 col-md-8">
+
+    <div class="status-toolbar">
+      <div>
+        <div id="system-checks-summary" style="font-weight: bold;"></div>
+        <div id="system-checks-cached-info" class="small text-muted"></div>
+      </div>
+      <button type="button" id="btn-refresh-status" class="btn btn-primary btn-sm" onclick="run_system_status(true)">
+        <span class="glyphicon glyphicon-refresh"></span> Run Fresh Check
+      </button>
+    </div>
+
+    <table id="system-checks" class="table" style="max-width: 60em">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+
+  </div> <!-- /col -->
 </div> <!-- /row -->
 
 <script>
+var current_privacy_setting = null;
+
 function show_system_status() {
-  const summary = $('#system-checks-summary');
-  summary.html("");
-
-  $('#system-checks tbody').html("<tr><td colspan='2' class='text-muted'>Loading...</td></tr>")
-
   api(
     "/system/privacy",
     "GET",
@@ -84,73 +134,129 @@ function show_system_status() {
     });
 
   api(
+    "/system/settings",
+    "GET",
+    { },
+    function(r) {
+      $('#toggle-external-dns').prop('checked', !!r.external_dns_mode);
+      $('#toggle-external-dnssec').prop('checked', !!r.external_dnssec_mode);
+    });
+
+  api(
     "/system/reboot",
     "GET",
     { },
     function(r) {
-      $('#system-reboot-required').show(); // show when r becomes available
+      $('#system-reboot-required').show();
       $('#system-reboot-required').find('button').toggle(r);
       $('#system-reboot-required').find('div').toggle(!r);
     });
 
+  run_system_status(false);
+}
+
+function save_status_flags() {
   api(
-    "/system/status",
+    "/system/settings",
+    "POST",
+    {
+      external_dns_mode: $('#toggle-external-dns').prop('checked') ? '1' : '0',
+      external_dnssec_mode: $('#toggle-external-dnssec').prop('checked') ? '1' : '0'
+    },
+    function() {
+      $('#status-flags-saved').stop(true, true).show().delay(2500).fadeOut();
+      run_system_status(true);
+    });
+}
+
+function render_status_items(items, meta) {
+  const summary = $('#system-checks-summary');
+  summary.html("");
+  $('#system-checks tbody').html("");
+  const ok_symbol = "✓";
+  const error_symbol = "✖";
+  const warning_symbol = "?";
+
+  let count_by_status = { ok: 0, error: 0, warning: 0 };
+
+  for (var i = 0; i < items.length; i++) {
+    var n = $("<tr><td class='status'/><td class='message'><p style='margin: 0'/><div class='extra'/><a class='showhide' href='#'/></tr>");
+    if (i == 0) n.addClass('first');
+    if (items[i].type == "heading")
+      n.addClass(items[i].type);
+    else
+      n.addClass("status-" + items[i].type);
+
+    if (items[i].type == "ok") n.find('td.status').text(ok_symbol);
+    if (items[i].type == "error") n.find('td.status').text(error_symbol);
+    if (items[i].type == "warning") n.find('td.status').text(warning_symbol);
+    if (items[i].type in count_by_status) count_by_status[items[i].type]++;
+
+    n.find('td.message p').text(items[i].text);
+    $('#system-checks tbody').append(n);
+
+    if (items[i].extra && items[i].extra.length > 0) {
+      n.find('a.showhide').show().text("show more").click(function() {
+        $(this).hide();
+        $(this).parent().find('.extra').fadeIn();
+        return false;
+      });
+    }
+
+    for (var j = 0; j < (items[i].extra ? items[i].extra.length : 0); j++) {
+      var m = $("<div/>").text(items[i].extra[j].text);
+      if (items[i].extra[j].monospace) m.addClass("pre");
+      n.find('> td.message > div').append(m);
+    }
+  }
+
+  summary.html("Summary: ");
+  if (count_by_status['error'] + count_by_status['warning'] == 0) {
+    summary.append($('<span class="summary-ok"/>').text(`All ${count_by_status['ok']} ${ok_symbol} OK`));
+  } else {
+    summary.append($('<span class="summary-ok"/>').text(`${count_by_status['ok']} ${ok_symbol} OK, `));
+    summary.append($('<span class="summary-error"/>').text(`${count_by_status['error']} ${error_symbol} Error, `));
+    summary.append($('<span class="summary-warning"/>').text(`${count_by_status['warning']} ${warning_symbol} Warning`));
+  }
+
+  if (meta && meta.cached) {
+    $('#system-checks-cached-info').text("Showing cached result from " + meta.checked_at + " (instant load). Click 'Run Fresh Check' to re-verify live.");
+  } else if (meta && meta.checked_at) {
+    $('#system-checks-cached-info').text("Checked live at " + meta.checked_at + ".");
+  } else {
+    $('#system-checks-cached-info').text("");
+  }
+}
+
+function run_system_status(forceFresh) {
+  $('#btn-refresh-status').prop('disabled', true);
+  if (forceFresh) {
+    $('#system-checks tbody').html("<tr><td colspan='2' class='text-muted'>Running live status checks (this may take a few seconds)...</td></tr>");
+  } else {
+    $('#system-checks tbody').html("<tr><td colspan='2' class='text-muted'>Loading status...</td></tr>");
+  }
+
+  api(
+    "/system/status?meta=1" + (forceFresh ? "&fresh=1" : ""),
     "POST",
     { },
     function(r) {
-      $('#system-checks tbody').html("");
-      const ok_symbol = "✓";
-      const error_symbol = "✖";
-      const warning_symbol = "?";
-
-      let count_by_status = { ok: 0, error: 0, warning: 0 };
-
-      for (var i = 0; i < r.length; i++) {
-        var n = $("<tr><td class='status'/><td class='message'><p style='margin: 0'/><div class='extra'/><a class='showhide' href='#'/></tr>");
-        if (i == 0) n.addClass('first')
-        if (r[i].type == "heading")
-                n.addClass(r[i].type)
-        else
-                n.addClass("status-" + r[i].type)
-
-        if (r[i].type == "ok") n.find('td.status').text(ok_symbol);
-        if (r[i].type == "error") n.find('td.status').text(error_symbol);
-        if (r[i].type == "warning") n.find('td.status').text(warning_symbol);
-        count_by_status[r[i].type]++;
-
-        n.find('td.message p').text(r[i].text)
-        $('#system-checks tbody').append(n);
-
-        if (r[i].extra.length > 0) {
-          n.find('a.showhide').show().text("show more").click(function() {
-            $(this).hide();
-            $(this).parent().find('.extra').fadeIn();
-            return false;
-          });
-        }
-
-        for (var j = 0; j < r[i].extra.length; j++) {
-
-          var m = $("<div/>").text(r[i].extra[j].text)
-          if (r[i].extra[j].monospace)
-            m.addClass("pre");
-          n.find('> td.message > div').append(m);
-        }
-      }
-
-      // Summary counts
-      summary.html("Summary: ");
-      if (count_by_status['error'] + count_by_status['warning'] == 0) {
-        summary.append($('<span class="summary-ok"/>').text(`All ${count_by_status['ok']} ${ok_symbol} OK`));
+      $('#btn-refresh-status').prop('disabled', false);
+      if (Array.isArray(r)) {
+        render_status_items(r, null);
       } else {
-        summary.append($('<span class="summary-ok"/>').text(`${count_by_status['ok']} ${ok_symbol} OK, `));
-        summary.append($('<span class="summary-error"/>').text(`${count_by_status['error']} ${error_symbol} Error, `));
-        summary.append($('<span class="summary-warning"/>').text(`${count_by_status['warning']} ${warning_symbol} Warning`));
+        render_status_items(r.items || [], r);
       }
-    })
+    },
+    function(err) {
+      $('#btn-refresh-status').prop('disabled', false);
+      show_modal_error("Status Checks", $("<pre/>").text(err || "Failed to load status checks."));
+    },
+    null,
+    { quiet: true }
+  );
 }
 
-var current_privacy_setting = null;
 function enable_privacy(status) {
   api(
     "/system/privacy",
@@ -161,7 +267,7 @@ function enable_privacy(status) {
     function(res) {
       show_system_status();
     });
-  return false; // disable link
+  return false;
 }
 
 function confirm_reboot() {
@@ -176,7 +282,7 @@ function confirm_reboot() {
         { },
         function(r) {
           var msg = "<p>Please reload this page after a minute or so.</p>";
-          if (r) msg = "<p>The reboot command said:</p> <pre>" + $("<pre/>").text(r).html() + "</pre>"; // successful reboots don't produce any output; the output must be HTML-escaped
+          if (r) msg = "<p>The reboot command said:</p> <pre>" + $("<pre/>").text(r).html() + "</pre>";
           show_modal_error("Reboot", msg);
         });
     });

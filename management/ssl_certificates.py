@@ -169,43 +169,239 @@ def get_domain_ssl_files(domain, ssl_certificates, env, allow_missing_cert=False
 
 # PROVISIONING CERTIFICATES FROM LETSENCRYPT
 
+import threading, uuid, time as _time
+
+# Registry of supported ACME challenge providers (Top 10 Global + Top 3 Slovenian + Standard)
+DNS_PROVIDERS = {
+	"cloudflare": {
+		"label": "Cloudflare DNS API (DNS-01)",
+		"group": "Recommended",
+		"mode": "certbot-plugin",
+		"plugin": "dns-cloudflare",
+		"apt_pkg": "python3-certbot-dns-cloudflare",
+		"fields": [
+			{"key": "api_token", "label": "Cloudflare API Token (Recommended)", "secret": True, "placeholder": "Scoped token with Zone:DNS:Edit & Zone:Read"},
+			{"key": "email", "label": "Cloudflare Email (Legacy Global Key only)", "secret": False, "placeholder": "Optional if using API Token"},
+			{"key": "api_key", "label": "Cloudflare Global API Key (Legacy)", "secret": True, "placeholder": "Optional if using API Token"},
+		],
+	},
+	"route53": {
+		"label": "Amazon Route 53 (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-route53",
+		"apt_pkg": "python3-certbot-dns-route53",
+		"fields": [
+			{"key": "aws_access_key_id", "label": "AWS Access Key ID", "secret": False, "placeholder": "AKIA..."},
+			{"key": "aws_secret_access_key", "label": "AWS Secret Access Key", "secret": True, "placeholder": "Secret key"},
+		],
+	},
+	"digitalocean": {
+		"label": "DigitalOcean DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-digitalocean",
+		"apt_pkg": "python3-certbot-dns-digitalocean",
+		"fields": [
+			{"key": "api_token", "label": "DigitalOcean API Token", "secret": True, "placeholder": "dop_v1_..."},
+		],
+	},
+	"google": {
+		"label": "Google Cloud DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-google",
+		"apt_pkg": "python3-certbot-dns-google",
+		"fields": [
+			{"key": "service_account_json", "label": "Service Account JSON", "secret": True, "textarea": True, "placeholder": "{ \"type\": \"service_account\", ... }"},
+		],
+	},
+	"hetzner": {
+		"label": "Hetzner DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "hook",
+		"fields": [
+			{"key": "api_token", "label": "Hetzner DNS API Token", "secret": True, "placeholder": "Auth-API-Token from dns.hetzner.com"},
+		],
+	},
+	"ovh": {
+		"label": "OVH DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-ovh",
+		"apt_pkg": "python3-certbot-dns-ovh",
+		"fields": [
+			{"key": "endpoint", "label": "OVH Endpoint", "secret": False, "placeholder": "ovh-eu"},
+			{"key": "application_key", "label": "Application Key", "secret": False, "placeholder": "App key"},
+			{"key": "application_secret", "label": "Application Secret", "secret": True, "placeholder": "App secret"},
+			{"key": "consumer_key", "label": "Consumer Key", "secret": True, "placeholder": "Consumer key"},
+		],
+	},
+	"linode": {
+		"label": "Akamai / Linode DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-linode",
+		"apt_pkg": "python3-certbot-dns-linode",
+		"fields": [
+			{"key": "api_key", "label": "Linode Personal Access Token", "secret": True, "placeholder": "Token with Domains:Read/Write"},
+		],
+	},
+	"porkbun": {
+		"label": "Porkbun DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "hook",
+		"fields": [
+			{"key": "api_key", "label": "Porkbun API Key", "secret": False, "placeholder": "pk1_..."},
+			{"key": "secret_api_key", "label": "Porkbun Secret API Key", "secret": True, "placeholder": "sk1_..."},
+		],
+	},
+	"godaddy": {
+		"label": "GoDaddy DNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "hook",
+		"fields": [
+			{"key": "api_key", "label": "GoDaddy API Key", "secret": False, "placeholder": "Production API key"},
+			{"key": "api_secret", "label": "GoDaddy API Secret", "secret": True, "placeholder": "API secret"},
+		],
+	},
+	"duckdns": {
+		"label": "DuckDNS (DNS-01)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "hook",
+		"fields": [
+			{"key": "api_token", "label": "DuckDNS Token", "secret": True, "placeholder": "Token from duckdns.org"},
+		],
+	},
+	"rfc2136": {
+		"label": "RFC 2136 Dynamic DNS (TSIG)",
+		"group": "Top 10 Global DNS Providers",
+		"mode": "certbot-plugin",
+		"plugin": "dns-rfc2136",
+		"apt_pkg": "python3-certbot-dns-rfc2136",
+		"fields": [
+			{"key": "server", "label": "DNS Server IP/Host", "secret": False, "placeholder": "192.168.1.1"},
+			{"key": "port", "label": "Port", "secret": False, "placeholder": "53"},
+			{"key": "name", "label": "TSIG Key Name", "secret": False, "placeholder": "certbot."},
+			{"key": "secret", "label": "TSIG Key Secret", "secret": True, "placeholder": "base64 secret"},
+			{"key": "algorithm", "label": "Algorithm", "secret": False, "placeholder": "HMAC-SHA512"},
+		],
+	},
+	"neoserv_si": {
+		"label": "NeoServ / DirectAdmin (SI)",
+		"group": "Slovenian Hosting Providers (SI)",
+		"mode": "hook",
+		"help": "Works with NeoServ and Slovenian DirectAdmin panels via Login Key (CMD_API_DNS_CONTROL).",
+		"fields": [
+			{"key": "host", "label": "DirectAdmin Panel URL", "secret": False, "placeholder": "https://server.neoserv.si:2222"},
+			{"key": "username", "label": "DirectAdmin Username", "secret": False, "placeholder": "your_user"},
+			{"key": "login_key", "label": "DirectAdmin Login Key", "secret": True, "placeholder": "Login key with DNS access"},
+		],
+	},
+	"domovanje_si": {
+		"label": "Domovanje / Hitrost / cPanel (SI)",
+		"group": "Slovenian Hosting Providers (SI)",
+		"mode": "hook",
+		"help": "Works with Domovanje, Hitrost.com, and cPanel-based Slovenian hosts via cPanel UAPI Token.",
+		"fields": [
+			{"key": "host", "label": "cPanel URL", "secret": False, "placeholder": "https://cpanel.yourdomain.si:2083"},
+			{"key": "username", "label": "cPanel Username", "secret": False, "placeholder": "cpanel_user"},
+			{"key": "api_token", "label": "cPanel API Token", "secret": True, "placeholder": "Manage API Tokens in cPanel"},
+		],
+	},
+	"domenca_si": {
+		"label": "Domenca / SI Registrar (CNAME -> Cloudflare)",
+		"group": "Slovenian Hosting Providers (SI)",
+		"mode": "hook",
+		"help": "For Domenca, Domovanje, or any SI registrar without a DNS API: add ONE CNAME at your registrar: _acme-challenge.<domain> -> <domain-with-dashes>.<delegate_zone> (hosted on Cloudflare).",
+		"fields": [
+			{"key": "delegate_zone", "label": "Cloudflare Delegate Zone", "secret": False, "placeholder": "e.g. thekingziga.com"},
+			{"key": "cloudflare_api_token", "label": "Cloudflare API Token (optional, uses main CF token if blank)", "secret": True, "placeholder": "Leave blank to reuse main Cloudflare token"},
+		],
+	},
+	"http": {
+		"label": "Standard Let's Encrypt (HTTP-01 Webroot)",
+		"group": "Standard",
+		"mode": "http",
+		"fields": [],
+	},
+	"manual": {
+		"label": "Manual (Automatic Provisioning Disabled)",
+		"group": "Standard",
+		"mode": "manual",
+		"fields": [],
+	},
+}
+
+_PROVISION_JOBS = {}
+_PROVISION_LOCK = threading.Lock()
+
+
 def get_ssl_settings(env):
 	import rtyaml
 	fn = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_settings.yaml')
 	if not os.path.exists(fn):
-		return {
-			"default_provider": "cloudflare",
-			"cloudflare_api_token": "",
-			"cloudflare_email": "",
-			"cloudflare_api_key": "",
-			"domains": {}
-		}
-	try:
-		with open(fn, encoding="utf-8") as f:
-			cfg = rtyaml.load(f)
-			if not isinstance(cfg, dict):
-				cfg = {}
-	except Exception:
 		cfg = {}
+	else:
+		try:
+			with open(fn, encoding="utf-8") as f:
+				cfg = rtyaml.load(f)
+				if not isinstance(cfg, dict):
+					cfg = {}
+		except Exception:
+			cfg = {}
+
 	cfg.setdefault("default_provider", "cloudflare")
 	cfg.setdefault("cloudflare_api_token", "")
 	cfg.setdefault("cloudflare_email", "")
 	cfg.setdefault("cloudflare_api_key", "")
+	cfg.setdefault("propagation_seconds", 25)
+	cfg.setdefault("staging", False)
+	cfg.setdefault("credentials", {})
 	cfg.setdefault("domains", {})
+
+	# Sync top-level Cloudflare fields into credentials["cloudflare"] for unified access
+	cf_creds = cfg["credentials"].setdefault("cloudflare", {})
+	if cfg.get("cloudflare_api_token") and not cf_creds.get("api_token"):
+		cf_creds["api_token"] = cfg["cloudflare_api_token"]
+	if cfg.get("cloudflare_email") and not cf_creds.get("email"):
+		cf_creds["email"] = cfg["cloudflare_email"]
+	if cfg.get("cloudflare_api_key") and not cf_creds.get("api_key"):
+		cf_creds["api_key"] = cfg["cloudflare_api_key"]
+
 	return cfg
+
 
 def save_ssl_settings(settings, env):
 	import rtyaml
 	fn = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_settings.yaml')
 	os.makedirs(os.path.dirname(fn), exist_ok=True)
+
+	# Keep top-level Cloudflare fields synced with credentials["cloudflare"]
+	cf_creds = settings.setdefault("credentials", {}).setdefault("cloudflare", {})
+	if settings.get("cloudflare_api_token"):
+		cf_creds["api_token"] = settings["cloudflare_api_token"]
+	elif cf_creds.get("api_token"):
+		settings["cloudflare_api_token"] = cf_creds["api_token"]
+	if settings.get("cloudflare_email"):
+		cf_creds["email"] = settings["cloudflare_email"]
+	elif cf_creds.get("email"):
+		settings["cloudflare_email"] = cf_creds["email"]
+	if settings.get("cloudflare_api_key"):
+		cf_creds["api_key"] = settings["cloudflare_api_key"]
+	elif cf_creds.get("api_key"):
+		settings["cloudflare_api_key"] = cf_creds["api_key"]
+
 	with open(fn, "w", encoding="utf-8") as f:
 		rtyaml.dump(settings, f)
+	os.chmod(fn, 0o600)
 
-	cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
-	token = settings.get("cloudflare_api_token", "").strip()
-	email = settings.get("cloudflare_email", "").strip()
-	key = settings.get("cloudflare_api_key", "").strip()
-
+	# Write provider-specific INI/JSON credential files (0600)
+	ssl_dir = os.path.join(env['STORAGE_ROOT'], 'ssl')
+	cf_ini = os.path.join(ssl_dir, 'cloudflare.ini')
+	token = cf_creds.get("api_token", "").strip()
+	email = cf_creds.get("email", "").strip()
+	key = cf_creds.get("api_key", "").strip()
 	if token:
 		with open(cf_ini, "w", encoding="utf-8") as f:
 			f.write(f"dns_cloudflare_api_token = {token}\n")
@@ -215,22 +411,107 @@ def save_ssl_settings(settings, env):
 			f.write(f"dns_cloudflare_email = {email}\ndns_cloudflare_api_key = {key}\n")
 		os.chmod(cf_ini, 0o600)
 
-def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True):
-	# Get a set of domain names that we can provision certificates for
-	# using certbot. We start with domains that the box is serving web
-	# for and subtract:
-	# * domains not in limit_domains if limit_domains is not empty
-	# * domains with custom "A" records, i.e. they are hosted elsewhere
-	# * domains with actual "A" records that point elsewhere (misconfiguration)
-	# * domains that already have certificates that will be valid for a while
+	# Write other certbot-plugin credential files if populated
+	creds = settings.get("credentials", {})
+	if creds.get("digitalocean", {}).get("api_token"):
+		p = os.path.join(ssl_dir, "digitalocean.ini")
+		with open(p, "w", encoding="utf-8") as f:
+			f.write(f"dns_digitalocean_token = {creds['digitalocean']['api_token'].strip()}\n")
+		os.chmod(p, 0o600)
+	if creds.get("linode", {}).get("api_key"):
+		p = os.path.join(ssl_dir, "linode.ini")
+		with open(p, "w", encoding="utf-8") as f:
+			f.write(f"dns_linode_key = {creds['linode']['api_key'].strip()}\ndns_linode_version = 4\n")
+		os.chmod(p, 0o600)
+	if creds.get("ovh", {}).get("application_key"):
+		ovh = creds["ovh"]
+		p = os.path.join(ssl_dir, "ovh.ini")
+		with open(p, "w", encoding="utf-8") as f:
+			f.write(
+				f"dns_ovh_endpoint = {ovh.get('endpoint', 'ovh-eu').strip() or 'ovh-eu'}\n"
+				f"dns_ovh_application_key = {ovh.get('application_key', '').strip()}\n"
+				f"dns_ovh_application_secret = {ovh.get('application_secret', '').strip()}\n"
+				f"dns_ovh_consumer_key = {ovh.get('consumer_key', '').strip()}\n"
+			)
+		os.chmod(p, 0o600)
+	if creds.get("google", {}).get("service_account_json"):
+		p = os.path.join(ssl_dir, "google-dns.json")
+		with open(p, "w", encoding="utf-8") as f:
+			f.write(creds["google"]["service_account_json"].strip() + "\n")
+		os.chmod(p, 0o600)
+	if creds.get("rfc2136", {}).get("server"):
+		rfc = creds["rfc2136"]
+		p = os.path.join(ssl_dir, "rfc2136.ini")
+		with open(p, "w", encoding="utf-8") as f:
+			f.write(
+				f"dns_rfc2136_server = {rfc.get('server', '').strip()}\n"
+				f"dns_rfc2136_port = {rfc.get('port', '53').strip() or '53'}\n"
+				f"dns_rfc2136_name = {rfc.get('name', '').strip()}\n"
+				f"dns_rfc2136_secret = {rfc.get('secret', '').strip()}\n"
+				f"dns_rfc2136_algorithm = {rfc.get('algorithm', 'HMAC-SHA512').strip() or 'HMAC-SHA512'}\n"
+			)
+		os.chmod(p, 0o600)
 
+
+def is_provider_configured(provider, ssl_settings, env):
+	if provider in {"http", "manual"}:
+		return True
+	pdef = DNS_PROVIDERS.get(provider)
+	if not pdef:
+		return False
+	creds = ssl_settings.get("credentials", {}).get(provider, {})
+	if provider == "cloudflare":
+		cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
+		return os.path.exists(cf_ini) or bool(creds.get("api_token")) or bool(creds.get("email") and creds.get("api_key"))
+	if provider == "domenca_si":
+		has_cf = is_provider_configured("cloudflare", ssl_settings, env) or bool(creds.get("cloudflare_api_token"))
+		return bool(creds.get("delegate_zone")) and has_cf
+	return all(bool(creds.get(f["key"], "").strip()) for f in pdef.get("fields", []))
+
+
+def test_provider_credentials(provider, env):
+	import urllib.request, urllib.error, json as _json
+	settings = get_ssl_settings(env)
+	if provider not in DNS_PROVIDERS:
+		return {"ok": False, "message": f"Unknown provider: {provider}"}
+	if provider in {"http", "manual"}:
+		return {"ok": True, "message": f"{DNS_PROVIDERS[provider]['label']} requires no API credentials."}
+	if not is_provider_configured(provider, settings, env):
+		return {"ok": False, "message": f"Required credentials for {DNS_PROVIDERS[provider]['label']} are not saved yet."}
+
+	if provider in {"cloudflare", "domenca_si"}:
+		token = settings.get("credentials", {}).get("cloudflare", {}).get("api_token", "").strip()
+		if provider == "domenca_si":
+			token = settings.get("credentials", {}).get("domenca_si", {}).get("cloudflare_api_token", "").strip() or token
+		if not token:
+			return {"ok": True, "message": "Legacy Global API Key is configured (token verify endpoint applies to API Tokens only)."}
+		req = urllib.request.Request(
+			"https://api.cloudflare.com/client/v4/user/tokens/verify",
+			headers={"Authorization": f"Bearer {token}", "User-Agent": "Mail-in-a-Box/1.0"}
+		)
+		try:
+			with urllib.request.urlopen(req, timeout=10) as resp:
+				data = _json.loads(resp.read().decode("utf-8"))
+				if data.get("success") and data.get("result", {}).get("status") == "active":
+					return {"ok": True, "message": "Cloudflare API Token is valid and active!"}
+				return {"ok": False, "message": "Cloudflare rejected token: " + str(data.get("errors") or data)}
+		except Exception as e:
+			return {"ok": False, "message": f"Cloudflare verification failed: {e}"}
+
+	pdef = DNS_PROVIDERS[provider]
+	if pdef.get("mode") == "certbot-plugin":
+		pkg = pdef.get("apt_pkg")
+		out = subprocess.run(["certbot", "plugins"], capture_output=True, text=True)
+		if pdef["plugin"] not in (out.stdout + out.stderr):
+			return {"ok": False, "message": f"Credentials saved, but Certbot plugin '{pdef['plugin']}' is not installed yet. Run: sudo apt-get install -y {pkg}"}
+	return {"ok": True, "message": f"Credentials for {pdef['label']} are configured and ready."}
+
+
+def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True, force=False):
 	from web_update import get_web_domains
 	from status_checks import query_dns, normalize_ip
 
 	ssl_settings = get_ssl_settings(env)
-	cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
-	cf_configured = os.path.exists(cf_ini) or bool(ssl_settings.get("cloudflare_api_token")) or bool(ssl_settings.get("cloudflare_email") and ssl_settings.get("cloudflare_api_key"))
-
 	existing_certs = get_ssl_certificates(env)
 
 	plausible_web_domains = get_web_domains(env, exclude_dns_elsewhere=False)
@@ -240,64 +521,114 @@ def get_certificates_to_provision(env, limit_domains=None, show_valid_certs=True
 	domains_cant_provision = { }
 
 	for domain in plausible_web_domains:
-		# Skip domains that the user doesn't want to provision now.
 		if limit_domains and domain not in limit_domains:
 			continue
 
 		provider = ssl_settings.get("domains", {}).get(domain, {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
+		if provider not in DNS_PROVIDERS:
+			provider = "cloudflare"
 
 		if provider == "manual":
 			domains_cant_provision[domain] = "Automatic TLS certificate provisioning is disabled for this domain (set to manual)."
 			continue
 
-		if provider == "cloudflare":
-			if not cf_configured:
-				domains_cant_provision[domain] = "Cloudflare API credentials have not been configured in the TLS settings."
+		if provider != "http":
+			if not is_provider_configured(provider, ssl_settings, env):
+				domains_cant_provision[domain] = f"{DNS_PROVIDERS[provider]['label']} credentials have not been configured in TLS settings."
 				continue
 		else:
-			# HTTP-01 webroot challenge validation checks
 			if domain not in actual_web_domains:
-				domains_cant_provision[domain] = "The domain has a custom DNS A/AAAA record that points the domain elsewhere, so there is no point to installing a TLS certificate here and we could not automatically provision one anyway because provisioning requires access to the website (which isn't here)."
+				domains_cant_provision[domain] = "The domain has a custom DNS A/AAAA record that points elsewhere, so HTTP-01 provisioning cannot verify it here (switch this domain to Cloudflare/DNS-01)."
 				continue
 
 			bad_dns = []
 			for rtype, value in [("A", env["PUBLIC_IP"]), ("AAAA", env.get("PUBLIC_IPV6"))]:
-				if not value: continue # IPv6 is not configured
+				if not value: continue
 				response = query_dns(domain, rtype)
 				if response != normalize_ip(value):
 					bad_dns.append(f"{response} ({rtype})")
 
 			if bad_dns:
-				domains_cant_provision[domain] = "The domain name does not resolve to this machine: " \
-					+ (", ".join(bad_dns)) \
-					+ "."
+				domains_cant_provision[domain] = "The domain name does not resolve to this machine: " + (", ".join(bad_dns)) + "."
 				continue
 
-		# Check for existing good certificate
-		existing_cert = get_domain_ssl_files(domain, existing_certs, env, use_main_cert=False, allow_missing_cert=True)
-		if existing_cert:
-			existing_cert_check = check_certificate(domain, existing_cert['certificate'], existing_cert['private-key'],
-				warn_if_expiring_soon=14)
-			if existing_cert_check[0] == "OK":
-				if show_valid_certs:
-					domains_cant_provision[domain] = "The domain has a valid certificate already. ({} Certificate: {}, private key {})".format(
-						existing_cert_check[1],
-						existing_cert['certificate'],
-						existing_cert['private-key'])
-				continue
+		if not force:
+			existing_cert = get_domain_ssl_files(domain, existing_certs, env, use_main_cert=False, allow_missing_cert=True)
+			if existing_cert:
+				existing_cert_check = check_certificate(domain, existing_cert['certificate'], existing_cert['private-key'],
+					warn_if_expiring_soon=14)
+				if existing_cert_check[0] == "OK":
+					if show_valid_certs:
+						domains_cant_provision[domain] = "The domain has a valid certificate already. ({} Certificate: {}, private key {})".format(
+							existing_cert_check[1],
+							existing_cert['certificate'],
+							existing_cert['private-key'])
+					continue
 
 		domains_to_provision.add(domain)
 
 	return (domains_to_provision, domains_cant_provision)
 
-def provision_certificates(env, limit_domains):
+
+def _build_certbot_command(provider, domain_list, csr_path, out_dir, cert_file, account_path, webroot, ssl_settings, env, staging=False):
+	pdef = DNS_PROVIDERS.get(provider, DNS_PROVIDERS["cloudflare"])
+	prop_secs = str(max(10, min(int(ssl_settings.get("propagation_seconds", 25) or 25), 120)))
+	ssl_dir = os.path.join(env['STORAGE_ROOT'], 'ssl')
+
+	cmd = [
+		"certbot", "certonly", "--non-interactive",
+		"-d", ",".join(domain_list),
+		"--csr", csr_path,
+		"--cert-path", os.path.join(out_dir, 'cert'),
+		"--chain-path", os.path.join(out_dir, 'chain'),
+		"--fullchain-path", cert_file,
+		"--config-dir", account_path,
+	]
+	if staging or ssl_settings.get("staging", False):
+		cmd.append("--staging")
+
+	cmd_env = dict(os.environ)
+	cmd_env["STORAGE_ROOT"] = env["STORAGE_ROOT"]
+	cmd_env["ACME_PROPAGATION_SECONDS"] = prop_secs
+
+	if provider == "http":
+		cmd += ["--webroot", "--webroot-path", webroot]
+	elif provider == "cloudflare":
+		cmd += ["--dns-cloudflare", "--dns-cloudflare-credentials", os.path.join(ssl_dir, "cloudflare.ini"), "--dns-cloudflare-propagation-seconds", prop_secs]
+	elif provider == "route53":
+		creds = ssl_settings.get("credentials", {}).get("route53", {})
+		cmd_env["AWS_ACCESS_KEY_ID"] = creds.get("aws_access_key_id", "").strip()
+		cmd_env["AWS_SECRET_ACCESS_KEY"] = creds.get("aws_secret_access_key", "").strip()
+		cmd += ["--dns-route53"]
+	elif provider == "digitalocean":
+		cmd += ["--dns-digitalocean", "--dns-digitalocean-credentials", os.path.join(ssl_dir, "digitalocean.ini"), "--dns-digitalocean-propagation-seconds", prop_secs]
+	elif provider == "google":
+		cmd += ["--dns-google", "--dns-google-credentials", os.path.join(ssl_dir, "google-dns.json"), "--dns-google-propagation-seconds", prop_secs]
+	elif provider == "ovh":
+		cmd += ["--dns-ovh", "--dns-ovh-credentials", os.path.join(ssl_dir, "ovh.ini"), "--dns-ovh-propagation-seconds", prop_secs]
+	elif provider == "linode":
+		cmd += ["--dns-linode", "--dns-linode-credentials", os.path.join(ssl_dir, "linode.ini"), "--dns-linode-propagation-seconds", prop_secs]
+	elif provider == "rfc2136":
+		cmd += ["--dns-rfc2136", "--dns-rfc2136-credentials", os.path.join(ssl_dir, "rfc2136.ini"), "--dns-rfc2136-propagation-seconds", prop_secs]
+	elif pdef.get("mode") == "hook":
+		hook_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dns_hooks.py")
+		cmd += [
+			"--manual",
+			"--preferred-challenges", "dns",
+			"--manual-auth-hook", f"{hook_script} auth {provider}",
+			"--manual-cleanup-hook", f"{hook_script} cleanup {provider}",
+		]
+	else:
+		raise ValueError(f"Unsupported provider: {provider}")
+
+	return cmd, cmd_env
+
+
+def provision_certificates(env, limit_domains, staging=False, force=False, progress_cb=None):
 	ssl_settings = get_ssl_settings(env)
 
-	# What domains should we provision certificates for? And what
-	# errors prevent provisioning for other domains.
-	domains, domains_cant_provision = get_certificates_to_provision(env, limit_domains=limit_domains)
+	domains, domains_cant_provision = get_certificates_to_provision(env, limit_domains=limit_domains, force=force)
 
-	# Build a list of what happened on each domain or domain-set.
 	ret = []
 	for domain, error in domains_cant_provision.items():
 		ret.append({
@@ -306,44 +637,43 @@ def provision_certificates(env, limit_domains):
 			"result": "skipped",
 		})
 
-	# Break into groups by DNS zone and provider: Group domains by parent domain and provider
+	# Group domains by parent zone and provider
 	from dns_update import get_dns_zones
-	certs = { }
-	for zone, _zonefile in get_dns_zones(env):
-		for prov in ('cloudflare', 'http'):
-			certs[(zone, prov)] = [[]]
+	certs = {}
+	zones = [z for z, _zf in get_dns_zones(env)]
 
 	for domain in sort_domains(domains, env):
 		prov = ssl_settings.get("domains", {}).get(domain, {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
-		if prov not in ('cloudflare', 'http'):
-			prov = 'cloudflare'
+		if prov not in DNS_PROVIDERS or prov == "manual":
+			prov = "cloudflare"
 
-		for (parent, parent_prov) in certs:
-			if parent_prov == prov and domain.endswith("." + parent):
-				if len(certs[(parent, prov)][-1]) == 100:
-					certs[(parent, prov)].append([])
-				certs[(parent, prov)][-1].append(domain)
+		parent = domain
+		for z in zones:
+			if domain == z or domain.endswith("." + z):
+				parent = z
 				break
-		else:
-			certs[(domain, prov)] = [[domain]]
 
-	# Flatten to a list of lists of domains
-	certs = functools.reduce(operator.iadd, certs.values(), [])
-	certs = [_ for _ in certs if len(_) > 0]
+		bucket = certs.setdefault((parent, prov), [[]])
+		if len(bucket[-1]) >= 100:
+			bucket.append([])
+		bucket[-1].append(domain)
 
-	# Prepare to provision.
+	cert_groups = [grp for buckets in certs.values() for grp in buckets if grp]
+
 	account_path = os.path.join(env['STORAGE_ROOT'], 'ssl/lets_encrypt')
-	if not os.path.exists(account_path):
-		os.mkdir(account_path)
+	os.makedirs(account_path, exist_ok=True)
 
-	# Provision certificates.
-	for domain_list in certs:
+	total = len(cert_groups)
+	for idx, domain_list in enumerate(cert_groups, 1):
+		provider = ssl_settings.get("domains", {}).get(domain_list[0], {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
+		if progress_cb:
+			progress_cb(f"[{idx}/{total}] Requesting certificate for {', '.join(domain_list)} via {provider}...")
+
 		ret.append({
 			"domains": domain_list,
 			"log": [],
 		})
 		try:
-			provider = ssl_settings.get("domains", {}).get(domain_list[0], {}).get("provider") or ssl_settings.get("default_provider", "cloudflare")
 			key_file = os.path.join(env['STORAGE_ROOT'], 'ssl', 'ssl_private_key.pem')
 			with tempfile.NamedTemporaryFile() as csr_file:
 				from cryptography import x509
@@ -361,60 +691,82 @@ def provision_certificates(env, limit_domains):
 				with open(csr_file.name, "wb") as f:
 					f.write(request.public_bytes(Encoding.PEM))
 
-				# Provision, writing to a temporary file.
 				webroot = os.path.join(account_path, 'webroot')
 				os.makedirs(webroot, exist_ok=True)
 				with tempfile.TemporaryDirectory() as d:
 					cert_file = os.path.join(d, 'cert_and_chain.pem')
 					print("Provisioning TLS certificates for " + ", ".join(domain_list) + f" via {provider}.")
 
-					if provider == "cloudflare":
-						cf_ini = os.path.join(env['STORAGE_ROOT'], 'ssl', 'cloudflare.ini')
-						certbot_cmd = [
-							"certbot",
-							"certonly",
-							"--non-interactive",
-							"--dns-cloudflare",
-							"--dns-cloudflare-credentials", cf_ini,
-							"--dns-cloudflare-propagation-seconds", "20",
-							"-d", ",".join(domain_list),
-							"--csr", csr_file.name,
-							"--cert-path", os.path.join(d, 'cert'),
-							"--chain-path", os.path.join(d, 'chain'),
-							"--fullchain-path", cert_file,
-							"--config-dir", account_path,
-						]
-					else:
-						certbot_cmd = [
-							"certbot",
-							"certonly",
-							"--non-interactive",
-							"-d", ",".join(domain_list),
-							"--csr", csr_file.name,
-							"--cert-path", os.path.join(d, 'cert'),
-							"--chain-path", os.path.join(d, 'chain'),
-							"--fullchain-path", cert_file,
-							"--webroot", "--webroot-path", webroot,
-							"--config-dir", account_path,
-						]
-
-					certbotret = subprocess.check_output(certbot_cmd, stderr=subprocess.STDOUT).decode("utf8")
-					install_cert_copy_file(cert_file, env)
+					certbot_cmd, certbot_env = _build_certbot_command(
+						provider, domain_list, csr_file.name, d, cert_file, account_path, webroot, ssl_settings, env, staging=staging
+					)
+					certbotret = subprocess.check_output(certbot_cmd, stderr=subprocess.STDOUT, env=certbot_env, timeout=300).decode("utf8", "replace")
+					if not (staging or ssl_settings.get("staging", False)):
+						install_cert_copy_file(cert_file, env)
 
 			ret[-1]["log"].append(certbotret)
-			ret[-1]["result"] = "installed"
+			ret[-1]["result"] = "staged" if (staging or ssl_settings.get("staging", False)) else "installed"
+		except subprocess.TimeoutExpired:
+			ret[-1]["log"].append("Certbot timed out after 300 seconds.")
+			ret[-1]["result"] = "error"
 		except subprocess.CalledProcessError as e:
-			ret[-1]["log"].append(e.output.decode("utf8"))
+			ret[-1]["log"].append(e.output.decode("utf8", "replace"))
 			ret[-1]["result"] = "error"
 		except Exception as e:
 			ret[-1]["log"].append(str(e))
 			ret[-1]["result"] = "error"
 
-	# Run post-install steps.
-	ret.extend(post_install_func(env))
+	if not (staging or ssl_settings.get("staging", False)) and cert_groups:
+		if progress_cb:
+			progress_cb("Reloading web & mail services with updated certificates...")
+		ret.extend(post_install_func(env))
 
-	# Return what happened with each certificate request.
 	return ret
+
+
+def start_provision_job(env, limit_domains=None, staging=False, force=False):
+	job_id = uuid.uuid4().hex[:12]
+	job = {
+		"job_id": job_id,
+		"status": "running",
+		"started_at": _time.strftime("%Y-%m-%d %H:%M:%S"),
+		"finished_at": None,
+		"progress": ["Starting TLS certificate provisioning..."],
+		"requests": [],
+		"error": None,
+	}
+	with _PROVISION_LOCK:
+		# Keep at most 10 recent jobs in memory
+		if len(_PROVISION_JOBS) > 10:
+			oldest = list(_PROVISION_JOBS.keys())[0]
+			_PROVISION_JOBS.pop(oldest, None)
+		_PROVISION_JOBS[job_id] = job
+
+	def _worker():
+		try:
+			def cb(msg):
+				with _PROVISION_LOCK:
+					job["progress"].append(msg)
+			res = provision_certificates(env, limit_domains=limit_domains, staging=staging, force=force, progress_cb=cb)
+			with _PROVISION_LOCK:
+				job["requests"] = res
+				job["status"] = "done"
+				job["finished_at"] = _time.strftime("%Y-%m-%d %H:%M:%S")
+		except Exception as e:
+			with _PROVISION_LOCK:
+				job["error"] = str(e)
+				job["status"] = "error"
+				job["finished_at"] = _time.strftime("%Y-%m-%d %H:%M:%S")
+
+	t = threading.Thread(target=_worker, daemon=True)
+	t.start()
+	return job
+
+
+def get_provision_job(job_id):
+	with _PROVISION_LOCK:
+		job = _PROVISION_JOBS.get(job_id)
+		return dict(job) if job else None
 
 def provision_certificates_cmdline():
 	import sys

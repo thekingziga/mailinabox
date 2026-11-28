@@ -1,16 +1,245 @@
 <style>
-  .title {
-    margin: 1em;
-    text-align: center;
-  }
-
-  .subtitle {
-    margin: 2em;
-    text-align: center;
-  }
+.dash-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.dash-metric-card .panel-body {
+  padding: 16px;
+}
+.dash-big-val {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.dash-sub {
+  font-size: 12px;
+  opacity: 0.75;
+  margin-top: 4px;
+}
+.dash-progress {
+  height: 7px;
+  margin: 8px 0 0 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.svc-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 6px 6px 0;
+}
+.svc-up {
+  background: rgba(46, 160, 67, 0.16);
+  color: #2ea043;
+  border: 1px solid rgba(46, 160, 67, 0.35);
+}
+.svc-down {
+  background: rgba(218, 54, 51, 0.16);
+  color: #e5534b;
+  border: 1px solid rgba(218, 54, 51, 0.35);
+}
+.dash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 </style>
 
-<h1 class="title">{{hostname}}</h1>
+<div class="dash-header">
+  <div>
+    <h2 style="margin: 0;">Dashboard &mdash; {{hostname}}</h2>
+    <p class="text-muted small" style="margin: 4px 0 0 0;">Live system health, mail server overview, TLS status, and quick controls.</p>
+  </div>
+  <div class="dash-actions">
+    <a class="btn btn-primary btn-sm" href="https://{{hostname}}/mail/" target="_blank" rel="noopener">
+      <span class="glyphicon glyphicon-envelope"></span> Open Webmail
+    </a>
+    <button type="button" class="btn btn-default btn-sm" onclick="show_welcome()">
+      <span class="glyphicon glyphicon-refresh"></span> Refresh
+    </button>
+  </div>
+</div>
 
-<p class="subtitle">Welcome to your Mail-in-a-Box control panel.</p>
+<!-- UPDATE ALERT BANNER -->
+<div id="dash-update-banner" class="alert alert-warning" style="display: none;">
+  <strong>Official Mail-in-a-Box Update Available!</strong>
+  <span id="dash-update-text"></span>
+</div>
 
+<!-- METRICS ROW -->
+<div class="row">
+  <div class="col-sm-3">
+    <div class="panel panel-default dash-metric-card">
+      <div class="panel-body">
+        <div class="text-muted small">CPU &amp; Load</div>
+        <div class="dash-big-val" id="dash-cpu">--%</div>
+        <div class="dash-sub" id="dash-load">Load: --</div>
+        <div class="progress dash-progress"><div id="dash-cpu-bar" class="progress-bar progress-bar-info" style="width: 0%;"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-3">
+    <div class="panel panel-default dash-metric-card">
+      <div class="panel-body">
+        <div class="text-muted small">Memory</div>
+        <div class="dash-big-val" id="dash-ram">--%</div>
+        <div class="dash-sub" id="dash-ram-sub">-- / -- GB</div>
+        <div class="progress dash-progress"><div id="dash-ram-bar" class="progress-bar progress-bar-info" style="width: 0%;"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-3">
+    <div class="panel panel-default dash-metric-card">
+      <div class="panel-body">
+        <div class="text-muted small">Disk Space</div>
+        <div class="dash-big-val" id="dash-disk">--%</div>
+        <div class="dash-sub" id="dash-disk-sub">-- GB free</div>
+        <div class="progress dash-progress"><div id="dash-disk-bar" class="progress-bar progress-bar-success" style="width: 0%;"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-3">
+    <div class="panel panel-default dash-metric-card">
+      <div class="panel-body">
+        <div class="text-muted small">Mail Queue &amp; Uptime</div>
+        <div class="dash-big-val" id="dash-queue">--</div>
+        <div class="dash-sub" id="dash-uptime">Uptime: --</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- DETAILS ROW -->
+<div class="row">
+  <div class="col-md-6">
+    <div class="panel panel-default">
+      <div class="panel-heading"><strong>Services &amp; Mail Overview</strong></div>
+      <div class="panel-body">
+        <div id="dash-services" style="margin-bottom: 14px;">
+          <span class="text-muted small">Loading services...</span>
+        </div>
+        <table class="table table-condensed" style="margin-bottom: 0;">
+          <tr><td>Mail Users</td><td style="text-align:right"><strong id="dash-users">--</strong></td></tr>
+          <tr><td>Aliases</td><td style="text-align:right"><strong id="dash-aliases">--</strong></td></tr>
+          <tr><td>Hosted Domains</td><td style="text-align:right"><strong id="dash-domains">--</strong></td></tr>
+          <tr><td>Soonest TLS Expiry</td><td style="text-align:right" id="dash-cert">--</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-6">
+    <div class="panel panel-default">
+      <div class="panel-heading"><strong>Fork Version, Backups &amp; DNS Mode</strong></div>
+      <div class="panel-body">
+        <table class="table table-condensed" style="margin-bottom: 12px;">
+          <tr><td>Installed Fork</td><td style="text-align:right"><code id="dash-version">--</code></td></tr>
+          <tr><td>Latest Official MiaB</td><td style="text-align:right" id="dash-upstream">--</td></tr>
+          <tr><td>Backup Targets</td><td style="text-align:right" id="dash-backups">--</td></tr>
+          <tr><td>External DNS / DNSSEC</td><td style="text-align:right" id="dash-dns-flags">--</td></tr>
+        </table>
+        <div class="dash-actions">
+          <button class="btn btn-default btn-xs" onclick="show_panel('system_status')">Status Checks</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('tls')">TLS / Cloudflare</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('system_backup')">Backups &amp; Download</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('external_dns')">External DNS</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('users')">Users</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('aliases')">Aliases</button>
+          <button class="btn btn-default btn-xs" onclick="show_panel('mfa')">Passkeys &amp; 2FA</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function format_uptime(sec) {
+  sec = Number(sec || 0);
+  var d = Math.floor(sec / 86400);
+  var h = Math.floor((sec % 86400) / 3600);
+  var m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return d + 'd ' + h + 'h ' + m + 'm';
+  if (h > 0) return h + 'h ' + m + 'm';
+  return m + 'm';
+}
+
+function bar_class(pct) {
+  if (pct >= 85) return 'progress-bar-danger';
+  if (pct >= 70) return 'progress-bar-warning';
+  return 'progress-bar-info';
+}
+
+function show_welcome() {
+  if (!api_credentials || !api_credentials.privileges || api_credentials.privileges.indexOf('admin') === -1) {
+    return;
+  }
+  api('/system/dashboard', 'GET', {}, function(d) {
+    $('#dash-cpu').text(d.cpu_percent + '%');
+    $('#dash-load').text('Load: ' + (d.load || []).join(' / '));
+    $('#dash-cpu-bar').css('width', Math.min(100, d.cpu_percent) + '%').removeClass('progress-bar-info progress-bar-warning progress-bar-danger').addClass(bar_class(d.cpu_percent));
+
+    $('#dash-ram').text(d.memory.percent + '%');
+    $('#dash-ram-sub').text(d.memory.used_gb + ' / ' + d.memory.total_gb + ' GB');
+    $('#dash-ram-bar').css('width', Math.min(100, d.memory.percent) + '%').removeClass('progress-bar-info progress-bar-warning progress-bar-danger').addClass(bar_class(d.memory.percent));
+
+    $('#dash-disk').text(d.disk.percent + '%');
+    $('#dash-disk-sub').text(d.disk.free_gb + ' GB free of ' + d.disk.total_gb + ' GB');
+    $('#dash-disk-bar').css('width', Math.min(100, d.disk.percent) + '%').removeClass('progress-bar-success progress-bar-warning progress-bar-danger').addClass(d.disk.percent >= 85 ? 'progress-bar-danger' : (d.disk.percent >= 70 ? 'progress-bar-warning' : 'progress-bar-success'));
+
+    $('#dash-queue').text(d.mail_queue + ' queued');
+    $('#dash-uptime').text('Uptime: ' + format_uptime(d.uptime_seconds));
+
+    var $svcs = $('#dash-services').empty();
+    Object.keys(d.services || {}).forEach(function(k) {
+      var up = d.services[k];
+      $svcs.append($('<span class="svc-pill"/>').addClass(up ? 'svc-up' : 'svc-down').text((up ? '● ' : '✖ ') + k));
+    });
+
+    $('#dash-users').text(d.counts.users);
+    $('#dash-aliases').text(d.counts.aliases);
+    $('#dash-domains').text(d.counts.domains);
+
+    if (d.soonest_cert) {
+      $('#dash-cert').text(d.soonest_cert.domain + ' (' + d.soonest_cert.days_left + ' days)');
+    } else {
+      $('#dash-cert').text('None installed');
+    }
+
+    $('#dash-version').text(d.version.base + ' (' + d.version.commit + ')');
+    if (d.version.privacy_disabled) {
+      $('#dash-upstream').html('<span class="text-muted">Check disabled</span>');
+    } else if (d.version.latest_upstream) {
+      $('#dash-upstream').html(d.version.update_available
+        ? '<span class="label label-warning">' + d.version.latest_upstream + ' available</span>'
+        : '<span class="label label-success">Up to date (' + d.version.latest_upstream + ')</span>');
+    } else {
+      $('#dash-upstream').text('Unavailable');
+    }
+
+    if (d.version.update_available) {
+      $('#dash-update-text').text(' Official release ' + d.version.latest_upstream + ' is out (your fork base is ' + d.version.base + '). Merge it into your fork and re-run bootstrap.sh.');
+      $('#dash-update-banner').show();
+    } else {
+      $('#dash-update-banner').hide();
+    }
+
+    var tgts = (d.backups && d.backups.targets) || [];
+    if (!tgts.length) {
+      $('#dash-backups').html('<span class="label label-warning">Disabled</span>');
+    } else {
+      $('#dash-backups').text(tgts.map(function(t) { return t.name + ' (' + t.type.toUpperCase() + ')'; }).join(', '));
+    }
+
+    $('#dash-dns-flags').text(
+      (d.flags.external_dns_mode ? 'External DNS: ON' : 'External DNS: OFF') + ' / ' +
+      (d.flags.external_dnssec_mode ? 'Ext DNSSEC: ON' : 'Ext DNSSEC: OFF')
+    );
+  }, null, null, { quiet: true });
+}
+</script>

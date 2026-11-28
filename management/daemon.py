@@ -2,82 +2,122 @@
 #
 # The API can be accessed on the command line, e.g. use `curl` like so:
 #    curl --user $(</var/lib/mailinabox/api.key): http://localhost:10222/mail/users
-#
-# During development, you can start the Mail-in-a-Box control panel
-# by running this script, e.g.:
-#
-# service mailinabox stop # stop the system process
-# DEBUG=1 management/daemon.py
-# service mailinabox start # when done debugging, start it up again
 
-import os, os.path, re, json, time
+import contextlib
+import datetime
+import json
 import multiprocessing.pool
-
+import os
+import os.path
+import re
+import secrets
+import time
 from functools import wraps
 
-from flask import Flask, request, render_template, Response, send_from_directory, make_response
+from expiringdict import ExpiringDict
+from flask import Flask, Response, make_response, render_template, request, stream_with_context
 
-import auth, utils
-from mailconfig import get_mail_users, get_mail_users_ex, get_admins, add_mail_user, set_mail_password, remove_mail_user
-from mailconfig import get_mail_user_privileges, add_remove_mail_user_privilege
-from mailconfig import get_mail_aliases, get_mail_aliases_ex, get_mail_domains, add_mail_alias, remove_mail_alias
-from mailconfig import get_mail_quota, set_mail_quota
-from mfa import get_public_mfa_state, provision_totp, validate_totp_secret, enable_mfa, disable_mfa
-import contextlib
+import auth
+import utils
+from mailconfig import (
+	add_mail_alias,
+	add_mail_user,
+	add_remove_mail_user_privilege,
+	get_admins,
+	get_mail_aliases,
+	get_mail_aliases_ex,
+	get_mail_domains,
+	get_mail_quota,
+	get_mail_user_privileges,
+	get_mail_users,
+	get_mail_users_ex,
+	remove_mail_alias,
+	remove_mail_user,
+	set_mail_password,
+	set_mail_quota,
+)
+from mfa import (
+	delete_passkey,
+	disable_mfa,
+	enable_mfa,
+	get_public_mfa_state,
+	list_passkeys,
+	passkey_login_begin,
+	passkey_login_complete,
+	passkey_register_begin,
+	passkey_register_complete,
+	provision_totp,
+	validate_totp_secret,
+)
 
 env = utils.load_environment()
-
 auth_service = auth.AuthService()
 
-# We may deploy via a symbolic link, which confuses flask's template finding.
 me = __file__
 with contextlib.suppress(OSError):
 	me = os.readlink(__file__)
 
-# for generating CSRs we need a list of country codes
 csr_country_codes = []
 with open(os.path.join(os.path.dirname(me), "csr_country_codes.tsv"), encoding="utf-8") as f:
 	for line in f:
-		if line.strip() == "" or line.startswith("#"): continue
+		if line.strip() == "" or line.startswith("#"):
+			continue
 		code, name = line.strip().split("\t")[0:2]
 		csr_country_codes.append((code, name))
 
 app = Flask(__name__, template_folder=os.path.abspath(os.path.join(os.path.dirname(me), "templates")))
 
-# Decorator to protect views that require a user with 'admin' privileges.
+# Fast in-memory caches (safe under gunicorn -w 1)
+_S3_HOSTS_CACHE = None
+_STATUS_CACHE = {"ts": 0.0, "checked_at": None, "items": None}
+_UPSTREAM_VER_CACHE = {"ts": 0.0, "latest": None}
+_DOWNLOAD_TOKENS = ExpiringDict(max_len=32, max_age_seconds=90)
+
+# Static AWS S3 regions fallback so /admin/ loads instantly without importing boto3 on every request
+_DEFAULT_S3_REGIONS = [
+	"us-east-1", "us-east-2", "us-west-1", "us-west-2",
+	"eu-central-1", "eu-central-2", "eu-west-1", "eu-west-2", "eu-west-3", "eu-north-1", "eu-south-1", "eu-south-2",
+	"ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2", "ap-south-1",
+	"ca-central-1", "sa-east-1", "me-south-1", "af-south-1",
+]
+
+
+def _get_s3_hosts_cached():
+	global _S3_HOSTS_CACHE
+	if _S3_HOSTS_CACHE is None:
+		_S3_HOSTS_CACHE = [(r, f"s3.{r}.amazonaws.com") for r in _DEFAULT_S3_REGIONS]
+	return _S3_HOSTS_CACHE
+
+
+def _get_rp_id_and_origin():
+	host = (request.headers.get("X-Forwarded-Host") or request.host or env["PRIMARY_HOSTNAME"]).split(",")[0].strip()
+	rp_id = host.split(":")[0]
+	scheme = (request.headers.get("X-Forwarded-Proto") or "https").split(",")[0].strip()
+	origin = f"{scheme}://{host}"
+	return rp_id, origin
+
+
 def authorized_personnel_only(viewfunc):
 	@wraps(viewfunc)
 	def newview(*args, **kwargs):
-		# Authenticate the passed credentials, which is either the API key or a username:password pair
-		# and an optional X-Auth-Token token.
 		error = None
 		privs = []
 
 		try:
 			email, privs = auth_service.authenticate(request, env)
 		except ValueError as e:
-			# Write a line in the log recording the failed login, unless no authorization header
-			# was given which can happen on an initial request before a 403 response.
 			if "Authorization" in request.headers:
 				log_failed_login(request)
-
-			# Authentication failed.
 			error = str(e)
 
-		# Authorized to access an API view?
 		if "admin" in privs:
-			# Store the email address of the logged in user so it can be accessed
-			# from the API methods that affect the calling user.
 			request.user_email = email
 			request.user_privs = privs
-
-			# Call view func.
 			return viewfunc(*args, **kwargs)
 
 		if not error:
 			error = "You are not an administrator."
 
-		# Not authorized. Return a 401 (send auth) and a prompt to authorize by default.
 		status = 401
 		headers = {
 			'WWW-Authenticate': f'Basic realm="{auth_service.auth_realm}"',
@@ -85,87 +125,82 @@ def authorized_personnel_only(viewfunc):
 		}
 
 		if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-			# Don't issue a 401 to an AJAX request because the user will
-			# be prompted for credentials, which is not helpful.
 			status = 403
 			headers = None
 
 		if request.headers.get('Accept') in {None, "", "*/*"}:
-			# Return plain text output.
-			return Response(error+"\n", status=status, mimetype='text/plain', headers=headers)
-		# Return JSON output.
-		return Response(json.dumps({
-			"status": "error",
-			"reason": error,
-			})+"\n", status=status, mimetype='application/json', headers=headers)
+			return Response(error + "\n", status=status, mimetype='text/plain', headers=headers)
+		return Response(
+			json.dumps({"status": "error", "reason": error}) + "\n",
+			status=status,
+			mimetype='application/json',
+			headers=headers,
+		)
 
 	return newview
+
 
 @app.errorhandler(401)
 def unauthorized(error):
 	return auth_service.make_unauthorized_response()
 
+
 def json_response(data, status=200):
-	return Response(json.dumps(data, indent=2, sort_keys=True)+'\n', status=status, mimetype='application/json')
+	return Response(json.dumps(data, indent=2, sort_keys=True) + '\n', status=status, mimetype='application/json')
+
 
 ###################################
-
-# Control Panel (unauthenticated views)
+# Control Panel (Real URLs + SPA)
+###################################
 
 @app.route('/')
+@app.route('/dashboard')
+@app.route('/status')
+@app.route('/tls')
+@app.route('/backups')
+@app.route('/users')
+@app.route('/aliases')
+@app.route('/dns')
+@app.route('/dns/custom')
+@app.route('/dns/external')
+@app.route('/mfa')
+@app.route('/web')
+@app.route('/sync')
+@app.route('/mail-guide')
 def index():
-	# Render the control panel. This route does not require user authentication
-	# so it must be safe!
-
 	no_users_exist = (len(get_mail_users(env)) == 0)
 	no_admins_exist = (len(get_admins(env)) == 0)
 
-	import boto3.s3
-	backup_s3_hosts = [(r, f"s3.{r}.amazonaws.com") for r in boto3.session.Session().get_available_regions('s3')]
-
-
-	return render_template('index.html',
+	return render_template(
+		'index.html',
 		hostname=env['PRIMARY_HOSTNAME'],
 		storage_root=env['STORAGE_ROOT'],
-
 		no_users_exist=no_users_exist,
 		no_admins_exist=no_admins_exist,
-
-		backup_s3_hosts=backup_s3_hosts,
+		backup_s3_hosts=_get_s3_hosts_cached(),
 		csr_country_codes=csr_country_codes,
 	)
 
-# Create a session key by checking the username/password in the Authorization header.
+
 @app.route('/login', methods=["POST"])
 def login():
-	# Is the caller authorized?
 	try:
 		email, privs = auth_service.authenticate(request, env, login_only=True)
 	except ValueError as e:
 		if "missing-totp-token" in str(e):
-			return json_response({
-				"status": "missing-totp-token",
-				"reason": str(e),
-			})
-		# Log the failed login
+			return json_response({"status": "missing-totp-token", "reason": str(e)})
 		log_failed_login(request)
-		return json_response({
-			"status": "invalid",
-			"reason": str(e),
-		})
+		return json_response({"status": "invalid", "reason": str(e)})
 
-	# Return a new session for the user.
 	resp = {
 		"status": "ok",
 		"email": email,
 		"privileges": privs,
 		"api_key": auth_service.create_session_key(email, env, type='login'),
 	}
-
 	app.logger.info("New login session created for %s", email)
-
-	# Return.
 	return json_response(resp)
+
 
 @app.route('/logout', methods=["POST"])
 def logout():
@@ -174,7 +209,8 @@ def logout():
 		app.logger.info("%s logged out", email)
 	except ValueError:
 		pass
-	return json_response({ "status": "ok" })
+	return json_response({"status": "ok"})
+
 
 # MAIL
 
@@ -183,7 +219,8 @@ def logout():
 def mail_users():
 	if request.args.get("format", "") == "json":
 		return json_response(get_mail_users_ex(env, with_archived=True))
-	return "".join(x+"\n" for x in get_mail_users(env))
+	return "".join(x + "\n" for x in get_mail_users(env))
+
 
 @app.route('/mail/users/add', methods=['POST'])
 @authorized_personnel_only
@@ -194,19 +231,16 @@ def mail_users_add():
 	except ValueError as e:
 		return (str(e), 400)
 
+
 @app.route('/mail/users/quota', methods=['GET'])
 @authorized_personnel_only
 def get_mail_users_quota():
 	email = request.values.get('email', '')
 	quota = get_mail_quota(email, env)
-
 	if request.values.get('text'):
 		return quota
+	return json_response({"email": email, "quota": quota})
 
-	return json_response({
-		"email": email,
-		"quota": quota
-	})
 
 @app.route('/mail/users/quota', methods=['POST'])
 @authorized_personnel_only
@@ -216,6 +250,7 @@ def mail_users_quota():
 	except ValueError as e:
 		return (str(e), 400)
 
+
 @app.route('/mail/users/password', methods=['POST'])
 @authorized_personnel_only
 def mail_users_password():
@@ -223,6 +258,7 @@ def mail_users_password():
 		return set_mail_password(request.form.get('email', ''), request.form.get('password', ''), env)
 	except ValueError as e:
 		return (str(e), 400)
+
 
 @app.route('/mail/users/remove', methods=['POST'])
 @authorized_personnel_only
@@ -234,13 +270,16 @@ def mail_users_remove():
 @authorized_personnel_only
 def mail_user_privs():
 	privs = get_mail_user_privileges(request.args.get('email', ''), env)
-	if isinstance(privs, tuple): return privs # error
+	if isinstance(privs, tuple):
+		return privs
 	return "\n".join(privs)
+
 
 @app.route('/mail/users/privileges/add', methods=['POST'])
 @authorized_personnel_only
 def mail_user_privs_add():
 	return add_remove_mail_user_privilege(request.form.get('email', ''), request.form.get('privilege', ''), "add", env)
+
 
 @app.route('/mail/users/privileges/remove', methods=['POST'])
 @authorized_personnel_only
@@ -253,7 +292,8 @@ def mail_user_privs_remove():
 def mail_aliases():
 	if request.args.get("format", "") == "json":
 		return json_response(get_mail_aliases_ex(env))
-	return "".join(address+"\t"+receivers+"\t"+(senders or "")+"\n" for address, receivers, senders, auto in get_mail_aliases(env))
+	return "".join(address + "\t" + receivers + "\t" + (senders or "") + "\n" for address, receivers, senders, auto in get_mail_aliases(env))
+
 
 @app.route('/mail/aliases/add', methods=['POST'])
 @authorized_personnel_only
@@ -263,18 +303,21 @@ def mail_aliases_add():
 		request.form.get('forwards_to', ''),
 		request.form.get('permitted_senders', ''),
 		env,
-		update_if_exists=(request.form.get('update_if_exists', '') == '1')
-		)
+		update_if_exists=(request.form.get('update_if_exists', '') == '1'),
+	)
+
 
 @app.route('/mail/aliases/remove', methods=['POST'])
 @authorized_personnel_only
 def mail_aliases_remove():
 	return remove_mail_alias(request.form.get('address', ''), env)
 
+
 @app.route('/mail/domains')
 @authorized_personnel_only
 def mail_domains():
-    return "".join(x+"\n" for x in get_mail_domains(env))
+	return "".join(x + "\n" for x in get_mail_domains(env))
+
 
 # DNS
 
@@ -283,6 +326,7 @@ def mail_domains():
 def dns_zones():
 	from dns_update import get_dns_zones
 	return json_response([z[0] for z in get_dns_zones(env)])
+
 
 @app.route('/dns/update', methods=['POST'])
 @authorized_personnel_only
@@ -293,11 +337,13 @@ def dns_update():
 	except Exception as e:
 		return (str(e), 500)
 
+
 @app.route('/dns/secondary-nameserver')
 @authorized_personnel_only
 def dns_get_secondary_nameserver():
 	from dns_update import get_custom_dns_config, get_secondary_dns
-	return json_response({ "hostnames": get_secondary_dns(get_custom_dns_config(env), mode=None) })
+	return json_response({"hostnames": get_secondary_dns(get_custom_dns_config(env), mode=None)})
+
 
 @app.route('/dns/secondary-nameserver', methods=['POST'])
 @authorized_personnel_only
@@ -308,30 +354,15 @@ def dns_set_secondary_nameserver():
 	except ValueError as e:
 		return (str(e), 400)
 
+
 @app.route('/dns/custom')
 @authorized_personnel_only
 def dns_get_records(qname=None, rtype=None):
-	# Get the current set of custom DNS records.
 	from dns_update import get_custom_dns_config, get_dns_zones
 	records = get_custom_dns_config(env, only_real_records=True)
+	records = [r for r in records if (not qname or r[0] == qname) and (not rtype or r[1] == rtype)]
+	records = [{"qname": r[0], "rtype": r[1], "value": r[2], "sort-order": {}} for r in records]
 
-	# Filter per the arguments for the more complex GET routes below.
-	records = [r for r in records
-		if (not qname or r[0] == qname)
-		and (not rtype or r[1] == rtype) ]
-
-	# Make a better data structure.
-	records = [
-        {
-                "qname": r[0],
-                "rtype": r[1],
-                "value": r[2],
-		"sort-order": { },
-        } for r in records ]
-
-	# To help with grouping by zone in qname sorting, label each record with which zone it is in.
-	# There's an inconsistency in how we handle zones in get_dns_zones and in sort_domains, so
-	# do this first before sorting the domains within the zones.
 	zones = utils.sort_domains([z[0] for z in get_dns_zones(env)], env)
 	for r in records:
 		for z in zones:
@@ -339,22 +370,18 @@ def dns_get_records(qname=None, rtype=None):
 				r["zone"] = z
 				break
 
-	# Add sorting information. The 'created' order follows the order in the YAML file on disk,
-	# which tracs the order entries were added in the control panel since we append to the end.
-	# The 'qname' sort order sorts by our standard domain name sort (by zone then by qname),
-	# then by rtype, and last by the original order in the YAML file (since sorting by value
-	# may not make sense, unless we parse IP addresses, for example).
 	for i, r in enumerate(records):
 		r["sort-order"]["created"] = i
 	domain_sort_order = utils.sort_domains([r["qname"] for r in records], env)
-	for i, r in enumerate(sorted(records, key = lambda r : (
-			zones.index(r["zone"]) if r.get("zone") else 0, # record is not within a zone managed by the box
-			domain_sort_order.index(r["qname"]),
-			r["rtype"]))):
+	for i, r in enumerate(sorted(records, key=lambda r: (
+		zones.index(r["zone"]) if r.get("zone") else 0,
+		domain_sort_order.index(r["qname"]),
+		r["rtype"],
+	))):
 		r["sort-order"]["qname"] = i
 
-	# Return.
 	return json_response(records)
+
 
 @app.route('/dns/custom/<qname>', methods=['GET', 'POST', 'PUT', 'DELETE'])
 @app.route('/dns/custom/<qname>/<rtype>', methods=['GET', 'POST', 'PUT', 'DELETE'])
@@ -362,51 +389,29 @@ def dns_get_records(qname=None, rtype=None):
 def dns_set_record(qname, rtype="A"):
 	from dns_update import do_dns_update, set_custom_dns_record
 	try:
-		# Normalize.
 		rtype = rtype.upper()
-
-		# Read the record value from the request BODY, which must be
-		# ASCII-only. Not used with GET.
 		value = request.stream.read().decode("ascii", "ignore").strip()
 
 		if request.method == "GET":
-			# Get the existing records matching the qname and rtype.
 			return dns_get_records(qname, rtype)
 
 		if request.method in {"POST", "PUT"}:
-			# There is a default value for A/AAAA records.
 			if rtype in {"A", "AAAA"} and value == "":
-				value = request.environ.get("HTTP_X_FORWARDED_FOR") # normally REMOTE_ADDR but we're behind nginx as a reverse proxy
-
-			# Cannot add empty records.
+				value = request.environ.get("HTTP_X_FORWARDED_FOR")
 			if value == '':
 				return ("No value for the record provided.", 400)
-
-			if request.method == "POST":
-				# Add a new record (in addition to any existing records
-				# for this qname-rtype pair).
-				action = "add"
-			elif request.method == "PUT":
-				# In REST, PUT is supposed to be idempotent, so we'll
-				# make this action set (replace all records for this
-				# qname-rtype pair) rather than add (add a new record).
-				action = "set"
-
+			action = "add" if request.method == "POST" else "set"
 		elif request.method == "DELETE":
 			if value == '':
-				# Delete all records for this qname-type pair.
 				value = None
-			else:
-				# Delete just the qname-rtype-value record exactly.
-				pass
 			action = "remove"
 
 		if set_custom_dns_record(qname, rtype, value, action, env):
 			return do_dns_update(env) or "Something isn't right."
 		return "OK"
-
 	except ValueError as e:
 		return (str(e), 400)
+
 
 @app.route('/dns/dump')
 @authorized_personnel_only
@@ -414,86 +419,144 @@ def dns_get_dump():
 	from dns_update import build_recommended_dns
 	return json_response(build_recommended_dns(env))
 
+
 @app.route('/dns/zonefile/<zone>')
 @authorized_personnel_only
 def dns_get_zonefile(zone):
-	from dns_update import get_dns_zonefile
-	return Response(get_dns_zonefile(zone, env), status=200, mimetype='text/plain')
+	from dns_update import get_cloudflare_zonefile, get_dns_zonefile
+	fmt = request.args.get("format", "raw").lower()
+	try:
+		if fmt == "cloudflare":
+			content = get_cloudflare_zonefile(zone, env)
+			filename = f"{zone}-cloudflare.txt"
+		else:
+			content = get_dns_zonefile(zone, env)
+			filename = f"{zone}.zone"
+	except ValueError as e:
+		return (str(e), 400)
+	headers = {}
+	if request.args.get("download") == "1":
+		headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+	return Response(content, status=200, mimetype='text/plain', headers=headers)
 
-# SSL
+
+# SSL / TLS
+
+def _mask_ssl_settings(settings):
+	from ssl_certificates import DNS_PROVIDERS
+	masked = dict(settings)
+	masked_creds = {}
+	for prov, pdef in DNS_PROVIDERS.items():
+		raw_c = settings.get("credentials", {}).get(prov, {}) or {}
+		mc = {}
+		for f in pdef.get("fields", []):
+			k = f["key"]
+			val = str(raw_c.get(k, "") or "")
+			if f.get("secret") and val:
+				mc[k] = ("••••••••" + val[-4:]) if len(val) > 4 else "••••••••"
+			else:
+				mc[k] = val
+		masked_creds[prov] = mc
+	masked["credentials"] = masked_creds
+
+	token = str(settings.get("cloudflare_api_token", "") or "")
+	key = str(settings.get("cloudflare_api_key", "") or "")
+	masked["has_token"] = bool(token)
+	masked["has_key"] = bool(key)
+	if token:
+		masked["cloudflare_api_token"] = "••••••••" + token[-4:] if len(token) > 4 else "••••••••"
+	if key:
+		masked["cloudflare_api_key"] = "••••••••" + key[-4:] if len(key) > 4 else "••••••••"
+	return masked
+
 
 @app.route('/ssl/status')
 @authorized_personnel_only
 def ssl_get_status():
-	from ssl_certificates import get_certificates_to_provision, get_ssl_settings
-	from web_update import get_web_domains_info, get_web_domains
+	from ssl_certificates import DNS_PROVIDERS, get_certificates_to_provision, get_ssl_settings
+	from web_update import get_web_domains, get_web_domains_info
 
-	# What domains can we provision certificates for? What unexpected problems do we have?
 	provision, cant_provision = get_certificates_to_provision(env, show_valid_certs=False)
 	settings = get_ssl_settings(env)
 
-	# What's the current status of TLS certificates on all of the domain?
 	domains_status = get_web_domains_info(env)
 	domains_status = [
 		{
 			"domain": d["domain"],
 			"status": d["ssl_certificate"][0],
 			"text": d["ssl_certificate"][1] + (" " + cant_provision[d["domain"]] if d["domain"] in cant_provision else ""),
-			"provider": settings.get("domains", {}).get(d["domain"], {}).get("provider") or settings.get("default_provider", "cloudflare")
-		} for d in domains_status ]
+			"provider": settings.get("domains", {}).get(d["domain"], {}).get("provider") or settings.get("default_provider", "cloudflare"),
+		}
+		for d in domains_status
+	]
 
-	# Warn the user about domain names not hosted here because of other settings.
 	for domain in set(get_web_domains(env, exclude_dns_elsewhere=False)) - set(get_web_domains(env)):
 		domains_status.append({
 			"domain": domain,
 			"status": "not-applicable",
 			"text": "The domain's website is hosted elsewhere.",
-			"provider": settings.get("domains", {}).get(domain, {}).get("provider") or settings.get("default_provider", "cloudflare")
+			"provider": settings.get("domains", {}).get(domain, {}).get("provider") or settings.get("default_provider", "cloudflare"),
 		})
-
-	masked_settings = dict(settings)
-	token = masked_settings.get("cloudflare_api_token", "")
-	key = masked_settings.get("cloudflare_api_key", "")
-	masked_settings["has_token"] = bool(token)
-	masked_settings["has_key"] = bool(key)
-	if token:
-		masked_settings["cloudflare_api_token"] = "••••••••" + token[-4:] if len(token) > 4 else "••••••••"
-	if key:
-		masked_settings["cloudflare_api_key"] = "••••••••" + key[-4:] if len(key) > 4 else "••••••••"
 
 	return json_response({
 		"can_provision": utils.sort_domains(provision, env),
 		"status": domains_status,
-		"settings": masked_settings,
+		"settings": _mask_ssl_settings(settings),
+		"providers": DNS_PROVIDERS,
 	})
+
 
 @app.route('/ssl/settings', methods=['GET', 'POST'])
 @authorized_personnel_only
 def ssl_settings_api():
-	from ssl_certificates import get_ssl_settings, save_ssl_settings
+	from ssl_certificates import DNS_PROVIDERS, get_ssl_settings, save_ssl_settings
 	if request.method == "POST":
 		data = request.form.to_dict()
 		current = get_ssl_settings(env)
 
-		if "default_provider" in data:
+		if "default_provider" in data and data["default_provider"] in DNS_PROVIDERS:
 			current["default_provider"] = data["default_provider"]
+		if "propagation_seconds" in data:
+			try:
+				current["propagation_seconds"] = max(10, min(int(data["propagation_seconds"]), 120))
+			except ValueError:
+				pass
+		if "staging" in data:
+			current["staging"] = (data["staging"] in {"1", "true", "True"})
 
+		# Legacy direct Cloudflare params
 		token = data.get("cloudflare_api_token", "")
 		if token and not token.startswith("••••"):
 			current["cloudflare_api_token"] = token.strip()
-		elif "clear_token" in data and data["clear_token"] == "1":
-			current["cloudflare_api_token"] = ""
-
 		if "cloudflare_email" in data:
 			current["cloudflare_email"] = data["cloudflare_email"].strip()
-
 		key = data.get("cloudflare_api_key", "")
 		if key and not key.startswith("••••"):
 			current["cloudflare_api_key"] = key.strip()
-		elif "clear_key" in data and data["clear_key"] == "1":
-			current["cloudflare_api_key"] = ""
 
-		import json
+		if "credentials_json" in data:
+			try:
+				cred_updates = json.loads(data["credentials_json"])
+				if isinstance(cred_updates, dict):
+					creds_store = current.setdefault("credentials", {})
+					for prov, fields in cred_updates.items():
+						if prov not in DNS_PROVIDERS or not isinstance(fields, dict):
+							continue
+						pstore = creds_store.setdefault(prov, {})
+						for k, v in fields.items():
+							v_str = str(v or "").strip()
+							if v_str and not v_str.startswith("••••"):
+								pstore[k] = v_str
+						if prov == "cloudflare":
+							if pstore.get("api_token"):
+								current["cloudflare_api_token"] = pstore["api_token"]
+							if "email" in pstore:
+								current["cloudflare_email"] = pstore["email"]
+							if pstore.get("api_key"):
+								current["cloudflare_api_key"] = pstore["api_key"]
+			except Exception:
+				pass
+
 		if "domains_json" in data:
 			try:
 				domains_map = json.loads(data["domains_json"])
@@ -503,33 +566,32 @@ def ssl_settings_api():
 				pass
 
 		save_ssl_settings(current, env)
-		return json_response({ "status": "ok", "message": "TLS settings successfully saved." })
+		return json_response({"status": "ok", "message": "TLS settings successfully saved."})
 
-	# GET
-	settings = get_ssl_settings(env)
-	masked = dict(settings)
-	token = masked.get("cloudflare_api_token", "")
-	key = masked.get("cloudflare_api_key", "")
-	masked["has_token"] = bool(token)
-	masked["has_key"] = bool(key)
-	if token:
-		masked["cloudflare_api_token"] = "••••••••" + token[-4:] if len(token) > 4 else "••••••••"
-	if key:
-		masked["cloudflare_api_key"] = "••••••••" + key[-4:] if len(key) > 4 else "••••••••"
-	return json_response(masked)
+	return json_response(_mask_ssl_settings(get_ssl_settings(env)))
+
+
+@app.route('/ssl/test-provider', methods=['POST'])
+@authorized_personnel_only
+def ssl_test_provider():
+	from ssl_certificates import test_provider_credentials
+	provider = request.form.get("provider", "cloudflare")
+	return json_response(test_provider_credentials(provider, env))
+
 
 @app.route('/ssl/csr/<domain>', methods=['POST'])
 @authorized_personnel_only
 def ssl_get_csr(domain):
 	from ssl_certificates import create_csr
-	ssl_private_key = os.path.join(os.path.join(env["STORAGE_ROOT"], 'ssl', 'ssl_private_key.pem'))
+	ssl_private_key = os.path.join(env["STORAGE_ROOT"], 'ssl', 'ssl_private_key.pem')
 	return create_csr(domain, ssl_private_key, request.form.get('countrycode', ''), env)
+
 
 @app.route('/ssl/install', methods=['POST'])
 @authorized_personnel_only
 def ssl_install_cert():
-	from web_update import get_web_domains
 	from ssl_certificates import install_cert
+	from web_update import get_web_domains
 	domain = request.form.get('domain')
 	ssl_cert = request.form.get('cert')
 	ssl_chain = request.form.get('chain')
@@ -537,36 +599,51 @@ def ssl_install_cert():
 		return "Invalid domain name."
 	return install_cert(domain, ssl_cert, ssl_chain, env)
 
+
 @app.route('/ssl/provision', methods=['POST'])
 @authorized_personnel_only
 def ssl_provision_certs():
-	from ssl_certificates import provision_certificates
-	requests = provision_certificates(env, limit_domains=None)
-	return json_response({ "requests": requests })
+	from ssl_certificates import provision_certificates, start_provision_job
+	single_domain = (request.form.get("domain") or "").strip()
+	limit_domains = [single_domain] if single_domain else None
+	staging = request.form.get("staging") in {"1", "true"}
+	force = request.form.get("force") in {"1", "true"}
 
-# multi-factor auth
+	if request.form.get("async") == "1":
+		job = start_provision_job(env, limit_domains=limit_domains, staging=staging, force=force)
+		return json_response(job)
+
+	requests_list = provision_certificates(env, limit_domains=limit_domains, staging=staging, force=force)
+	return json_response({"requests": requests_list})
+
+
+@app.route('/ssl/provision/status/<job_id>', methods=['GET'])
+@authorized_personnel_only
+def ssl_provision_status(job_id):
+	from ssl_certificates import get_provision_job
+	job = get_provision_job(job_id)
+	if not job:
+		return ("Provisioning job not found.", 404)
+	return json_response(job)
+
+
+# MULTI-FACTOR AUTH & PASSKEYS (WebAuthn)
 
 @app.route('/mfa/status', methods=['POST'])
 @authorized_personnel_only
 def mfa_get_status():
-	# Anyone accessing this route is an admin, and we permit them to
-	# see the MFA status for any user if they submit a 'user' form
-	# field. But we don't include provisioning info since a user can
-	# only provision for themselves.
-	email = request.form.get('user', request.user_email) # user field if given, otherwise the user making the request
+	email = request.form.get('user', request.user_email)
 	try:
 		resp = {
-			"enabled_mfa": get_public_mfa_state(email, env)
+			"enabled_mfa": get_public_mfa_state(email, env),
+			"passkeys": list_passkeys(email, env),
 		}
 		if email == request.user_email:
-			resp.update({
-				"new_mfa": {
-					"totp": provision_totp(email, env)
-				}
-			})
+			resp.update({"new_mfa": {"totp": provision_totp(email, env)}})
 	except ValueError as e:
 		return (str(e), 400)
 	return json_response(resp)
+
 
 @app.route('/mfa/totp/enable', methods=['POST'])
 @authorized_personnel_only
@@ -583,21 +660,105 @@ def totp_post_enable():
 		return (str(e), 400)
 	return "OK"
 
+
 @app.route('/mfa/disable', methods=['POST'])
 @authorized_personnel_only
 def totp_post_disable():
-	# Anyone accessing this route is an admin, and we permit them to
-	# disable the MFA status for any user if they submit a 'user' form
-	# field.
-	email = request.form.get('user', request.user_email) # user field if given, otherwise the user making the request
+	email = request.form.get('user', request.user_email)
 	try:
-		result = disable_mfa(email, request.form.get('mfa-id') or None, env) # convert empty string to None
+		result = disable_mfa(email, request.form.get('mfa-id') or None, env)
 	except ValueError as e:
 		return (str(e), 400)
-	if result: # success
+	if result:
 		return "OK"
-	# error
 	return ("Invalid user or MFA id.", 400)
+
+
+@app.route('/mfa/passkey/list', methods=['GET'])
+@authorized_personnel_only
+def mfa_passkey_list():
+	try:
+		return json_response(list_passkeys(request.user_email, env))
+	except Exception as e:
+		return (str(e), 400)
+
+
+@app.route('/mfa/passkey/delete', methods=['POST'])
+@authorized_personnel_only
+def mfa_passkey_delete():
+	pk_id = request.form.get('id')
+	if not pk_id:
+		return ("Missing passkey id.", 400)
+	try:
+		if delete_passkey(request.user_email, pk_id, env):
+			return "OK"
+		return ("Passkey not found.", 404)
+	except Exception as e:
+		return (str(e), 400)
+
+
+@app.route('/mfa/passkey/register/begin', methods=['POST'])
+@authorized_personnel_only
+def mfa_passkey_register_begin():
+	rp_id, _ = _get_rp_id_and_origin()
+	try:
+		return json_response(passkey_register_begin(request.user_email, rp_id, env))
+	except Exception as e:
+		return (str(e), 400)
+
+
+@app.route('/mfa/passkey/register/complete', methods=['POST'])
+@authorized_personnel_only
+def mfa_passkey_register_complete():
+	_, origin = _get_rp_id_and_origin()
+	try:
+		res = passkey_register_complete(
+			request.user_email,
+			request.form.get('challenge_id', ''),
+			request.form.get('credential', ''),
+			request.form.get('label', 'Passkey'),
+			origin,
+			env,
+		)
+		return json_response(res)
+	except Exception as e:
+		return (str(e), 400)
+
+
+@app.route('/mfa/passkey/login/begin', methods=['POST'])
+def mfa_passkey_login_begin():
+	rp_id, _ = _get_rp_id_and_origin()
+	try:
+		return json_response(passkey_login_begin(request.form.get('email', ''), rp_id, env))
+	except Exception as e:
+		return (str(e), 400)
+
+
+@app.route('/mfa/passkey/login/complete', methods=['POST'])
+def mfa_passkey_login_complete():
+	_, origin = _get_rp_id_and_origin()
+	try:
+		email = passkey_login_complete(
+			request.form.get('challenge_id', ''),
+			request.form.get('credential', ''),
+			origin,
+			env,
+		)
+		privs = get_mail_user_privileges(email, env)
+		if isinstance(privs, tuple) or "admin" not in privs:
+			return json_response({"status": "invalid", "reason": "You are not an administrator on this system."})
+		api_key = auth_service.create_session_key(email, env, type='login')
+		app.logger.info("New passkey login session created for %s", email)
+		return json_response({
+			"status": "ok",
+			"email": email,
+			"privileges": privs,
+			"api_key": api_key,
+		})
+	except Exception as e:
+		log_failed_login(request)
+		return json_response({"status": "invalid", "reason": str(e)})
+
 
 # WEB
 
@@ -607,13 +768,134 @@ def web_get_domains():
 	from web_update import get_web_domains_info
 	return json_response(get_web_domains_info(env))
 
+
 @app.route('/web/update', methods=['POST'])
 @authorized_personnel_only
 def web_update():
 	from web_update import do_web_update
 	return do_web_update(env)
 
-# System
+
+# SYSTEM & DASHBOARD
+
+@app.route('/system/dashboard', methods=['GET'])
+@authorized_personnel_only
+def system_dashboard():
+	import psutil
+	from backup import get_backup_config, get_backup_job_status
+	from ssl_certificates import get_ssl_certificates
+	from status_checks import get_fork_version_info, get_latest_miab_version
+
+	# System metrics (fast, <20ms)
+	vm = psutil.virtual_memory()
+	du = psutil.disk_usage(env['STORAGE_ROOT'])
+	cpu_pct = psutil.cpu_percent(interval=0.05)
+	load1, load5, load15 = os.getloadavg() if hasattr(os, "getloadavg") else (0.0, 0.0, 0.0)
+	uptime_sec = int(time.time() - psutil.boot_time())
+
+	# Postfix mail queue count (fast directory count, no subprocess hang)
+	queue_count = 0
+	for qdir in ("active", "deferred", "hold", "incoming"):
+		p = os.path.join("/var/spool/postfix", qdir)
+		if os.path.isdir(p):
+			for _, _, files in os.walk(p):
+				queue_count += len(files)
+
+	# Core service states
+	svc_states = {}
+	for svc in ("postfix", "dovecot", "nginx", "radicale", "fail2ban"):
+		code, _ = utils.shell("check_output", ["systemctl", "is-active", svc], capture_stderr=True, trap=True)
+		svc_states[svc] = (code == 0)
+
+	# Mail stats
+	users_count = len(get_mail_users(env))
+	aliases_count = len(get_mail_aliases(env))
+	domains_count = len(get_mail_domains(env))
+
+	# Soonest expiring TLS certificate
+	soonest_cert = None
+	try:
+		now = datetime.datetime.utcnow()
+		for dom, cinfo in get_ssl_certificates(env).items():
+			exp = cinfo["certificate_object"].not_valid_after
+			days = (exp - now).days
+			if soonest_cert is None or days < soonest_cert["days_left"]:
+				soonest_cert = {"domain": dom, "days_left": days, "expires": exp.strftime("%Y-%m-%d")}
+	except Exception:
+		pass
+
+	# Cached upstream version check (at most once every 6 hours)
+	settings = utils.load_settings(env)
+	fork_info = get_fork_version_info(env)
+	latest_upstream = _UPSTREAM_VER_CACHE["latest"]
+	if not settings.get("privacy", True) and (time.time() - _UPSTREAM_VER_CACHE["ts"] > 21600 or latest_upstream is None):
+		latest_upstream = get_latest_miab_version()
+		_UPSTREAM_VER_CACHE["latest"] = latest_upstream
+		_UPSTREAM_VER_CACHE["ts"] = time.time()
+
+	# Backup summary
+	bcfg = get_backup_config(env, for_ui=True)
+	enabled_targets = [
+		{"id": t["id"], "name": t.get("name", t["type"]), "type": t["type"]}
+		for t in bcfg.get("targets", [])
+		if t.get("enabled", True) and t.get("type") != "off"
+	]
+
+	return json_response({
+		"hostname": env["PRIMARY_HOSTNAME"],
+		"cpu_percent": round(cpu_pct, 1),
+		"load": [round(load1, 2), round(load5, 2), round(load15, 2)],
+		"memory": {
+			"percent": round(vm.percent, 1),
+			"used_gb": round(vm.used / (1024 ** 3), 2),
+			"total_gb": round(vm.total / (1024 ** 3), 2),
+		},
+		"disk": {
+			"percent": round(du.percent, 1),
+			"free_gb": round(du.free / (1024 ** 3), 2),
+			"total_gb": round(du.total / (1024 ** 3), 2),
+		},
+		"uptime_seconds": uptime_sec,
+		"mail_queue": queue_count,
+		"services": svc_states,
+		"counts": {"users": users_count, "aliases": aliases_count, "domains": domains_count},
+		"soonest_cert": soonest_cert,
+		"version": {
+			"base": fork_info["base_version"],
+			"commit": fork_info["commit"],
+			"latest_upstream": latest_upstream,
+			"update_available": bool(latest_upstream and fork_info["base_version"] != latest_upstream),
+			"fork_repo": fork_info["fork_repo"],
+			"privacy_disabled": bool(settings.get("privacy", True)),
+		},
+		"backups": {
+			"targets": enabled_targets,
+			"job": get_backup_job_status(),
+		},
+		"flags": {
+			"external_dns_mode": bool(settings.get("external_dns_mode", False)),
+			"external_dnssec_mode": bool(settings.get("external_dnssec_mode", False)),
+		},
+	})
+
+
+@app.route('/system/settings', methods=['GET', 'POST'])
+@authorized_personnel_only
+def system_settings_api():
+	config = utils.load_settings(env)
+	if request.method == "POST":
+		if "external_dns_mode" in request.form:
+			config["external_dns_mode"] = (request.form.get("external_dns_mode") in {"1", "true", "True"})
+		if "external_dnssec_mode" in request.form:
+			config["external_dnssec_mode"] = (request.form.get("external_dnssec_mode") in {"1", "true", "True"})
+		utils.write_settings(config, env)
+		_STATUS_CACHE["items"] = None
+		return json_response({"status": "ok"})
+	return json_response({
+		"external_dns_mode": bool(config.get("external_dns_mode", False)),
+		"external_dnssec_mode": bool(config.get("external_dnssec_mode", False)),
+	})
+
 
 @app.route('/system/version', methods=["GET"])
 @authorized_personnel_only
@@ -624,83 +906,106 @@ def system_version():
 	except Exception as e:
 		return (str(e), 500)
 
+
 @app.route('/system/latest-upstream-version', methods=["POST"])
 @authorized_personnel_only
 def system_latest_upstream_version():
 	from status_checks import get_latest_miab_version
 	try:
-		return get_latest_miab_version()
+		return get_latest_miab_version() or "Unknown"
 	except Exception as e:
 		return (str(e), 500)
+
 
 @app.route('/system/status', methods=["POST"])
 @authorized_personnel_only
 def system_status():
 	from status_checks import run_checks
+
+	force_fresh = request.args.get("fresh") == "1"
+	want_meta = request.args.get("meta") == "1"
+	cache_age = time.time() - _STATUS_CACHE["ts"]
+
+	if not force_fresh and _STATUS_CACHE["items"] is not None and cache_age < 600:
+		if want_meta:
+			return json_response({
+				"items": _STATUS_CACHE["items"],
+				"cached": True,
+				"checked_at": _STATUS_CACHE["checked_at"],
+			})
+		return json_response(_STATUS_CACHE["items"])
+
 	class WebOutput:
 		def __init__(self):
 			self.items = []
 		def add_heading(self, heading):
-			self.items.append({ "type": "heading", "text": heading, "extra": [] })
+			self.items.append({"type": "heading", "text": heading, "extra": []})
 		def print_ok(self, message):
-			self.items.append({ "type": "ok", "text": message, "extra": [] })
+			self.items.append({"type": "ok", "text": message, "extra": []})
 		def print_error(self, message):
-			self.items.append({ "type": "error", "text": message, "extra": [] })
+			self.items.append({"type": "error", "text": message, "extra": []})
 		def print_warning(self, message):
-			self.items.append({ "type": "warning", "text": message, "extra": [] })
+			self.items.append({"type": "warning", "text": message, "extra": []})
 		def print_line(self, message, monospace=False):
-			self.items[-1]["extra"].append({ "text": message, "monospace": monospace })
+			self.items[-1]["extra"].append({"text": message, "monospace": monospace})
+
 	output = WebOutput()
-	# Create a temporary pool of processes for the status checks
 	with multiprocessing.pool.Pool(processes=5) as pool:
 		run_checks(False, env, output, pool)
 		pool.close()
 		pool.join()
+
+	checked_at = time.strftime("%Y-%m-%d %H:%M:%S")
+	_STATUS_CACHE["items"] = output.items
+	_STATUS_CACHE["ts"] = time.time()
+	_STATUS_CACHE["checked_at"] = checked_at
+
+	if want_meta:
+		return json_response({"items": output.items, "cached": False, "checked_at": checked_at})
 	return json_response(output.items)
+
 
 @app.route('/system/updates')
 @authorized_personnel_only
 def show_updates():
 	from status_checks import list_apt_updates
-	return "".join(
-		"{} ({})\n".format(p["package"], p["version"])
-		for p in list_apt_updates())
+	return "".join("{} ({})\n".format(p["package"], p["version"]) for p in list_apt_updates())
+
 
 @app.route('/system/update-packages', methods=["POST"])
 @authorized_personnel_only
 def do_updates():
 	utils.shell("check_call", ["/usr/bin/apt-get", "-qq", "update"])
-	return utils.shell("check_output", ["/usr/bin/apt-get", "-y", "upgrade"], env={
-		"DEBIAN_FRONTEND": "noninteractive"
-	})
+	return utils.shell("check_output", ["/usr/bin/apt-get", "-y", "upgrade"], env={"DEBIAN_FRONTEND": "noninteractive"})
 
 
 @app.route('/system/reboot', methods=["GET"])
 @authorized_personnel_only
 def needs_reboot():
 	from status_checks import is_reboot_needed_due_to_package_installation
-	if is_reboot_needed_due_to_package_installation():
-		return json_response(True)
-	return json_response(False)
+	return json_response(bool(is_reboot_needed_due_to_package_installation()))
+
 
 @app.route('/system/reboot', methods=["POST"])
 @authorized_personnel_only
 def do_reboot():
-	# To keep the attack surface low, we don't allow a remote reboot if one isn't necessary.
 	from status_checks import is_reboot_needed_due_to_package_installation
 	if is_reboot_needed_due_to_package_installation():
 		return utils.shell("check_output", ["/sbin/shutdown", "-r", "now"], capture_stderr=True)
 	return "No reboot is required, so it is not allowed."
 
 
+# BACKUPS (Multi-Target, SMB, Run Now, Streaming Downloads)
+
 @app.route('/system/backup/status')
 @authorized_personnel_only
-def backup_status():
+def backup_status_api():
 	from backup import backup_status
 	try:
 		return json_response(backup_status(env))
 	except Exception as e:
-		return json_response({ "error": str(e) })
+		return json_response({"error": str(e)})
+
 
 @app.route('/system/backup/config', methods=["GET"])
 @authorized_personnel_only
@@ -708,16 +1013,106 @@ def backup_get_custom():
 	from backup import get_backup_config
 	return json_response(get_backup_config(env, for_ui=True))
 
+
 @app.route('/system/backup/config', methods=["POST"])
 @authorized_personnel_only
-def backup_set_custom():
+def backup_set_custom_api():
 	from backup import backup_set_custom
-	return json_response(backup_set_custom(env,
+	return json_response(backup_set_custom(
+		env,
 		request.form.get('target', ''),
 		request.form.get('target_user', ''),
 		request.form.get('target_pass', ''),
-		request.form.get('min_age', '')
+		request.form.get('min_age', ''),
 	))
+
+
+@app.route('/system/backup/targets', methods=["POST"])
+@authorized_personnel_only
+def backup_set_targets_api():
+	from backup import backup_set_targets
+	try:
+		targets = json.loads(request.form.get('targets_json', '[]'))
+		if not isinstance(targets, list):
+			return ("Invalid targets list.", 400)
+	except Exception as e:
+		return (f"Invalid JSON: {e}", 400)
+	res = backup_set_targets(env, targets)
+	if res == "OK":
+		return json_response({"status": "ok"})
+	return (res, 400)
+
+
+@app.route('/system/backup/run', methods=["POST"])
+@authorized_personnel_only
+def backup_run_now():
+	from backup import start_backup_job
+	full = request.form.get("full") in {"1", "true"}
+	return json_response(start_backup_job(full_backup=full))
+
+
+@app.route('/system/backup/run/status', methods=["GET"])
+@authorized_personnel_only
+def backup_run_status():
+	from backup import get_backup_job_status
+	return json_response(get_backup_job_status())
+
+
+@app.route('/system/backup/download-token', methods=["POST"])
+@authorized_personnel_only
+def backup_create_download_token():
+	mode = request.form.get("mode", "encrypted")
+	if mode not in {"encrypted", "live", "key"}:
+		return ("Invalid download mode.", 400)
+	token = secrets.token_urlsafe(32)
+	_DOWNLOAD_TOKENS[token] = {
+		"mode": mode,
+		"target_id": request.form.get("target_id") or None,
+		"include_key": request.form.get("include_key") in {"1", "true"},
+		"email": request.user_email,
+	}
+	return json_response({"url": f"/admin/system/backup/download/{token}"})
+
+
+@app.route('/system/backup/download/<token>', methods=["GET"])
+def backup_stream_download(token):
+	from backup import stream_encrypted_backup_tar, stream_live_data_targz
+	info = _DOWNLOAD_TOKENS.pop(token, None)
+	if not info:
+		return Response("Download link expired or already used. Please generate a new download from Backups.", status=403, mimetype="text/plain")
+
+	stamp = time.strftime("%Y%m%d-%H%M")
+	host = env["PRIMARY_HOSTNAME"]
+
+	if info["mode"] == "key":
+		key_path = os.path.join(env["STORAGE_ROOT"], "backup", "secret_key.txt")
+		if not os.path.exists(key_path):
+			return Response("secret_key.txt not found.", status=404, mimetype="text/plain")
+		with open(key_path, "rb") as f:
+			data = f.read()
+		return Response(
+			data,
+			mimetype="text/plain",
+			headers={"Content-Disposition": f'attachment; filename="{host}-secret_key.txt"'},
+		)
+
+	if info["mode"] == "live":
+		return Response(
+			stream_with_context(stream_live_data_targz(env)),
+			mimetype="application/gzip",
+			headers={"Content-Disposition": f'attachment; filename="{host}-live-data-{stamp}.tar.gz"'},
+		)
+
+	try:
+		gen = stream_encrypted_backup_tar(env, target_id=info["target_id"], include_key=info["include_key"])
+		return Response(
+			stream_with_context(gen),
+			mimetype="application/x-tar",
+			headers={"Content-Disposition": f'attachment; filename="{host}-encrypted-backup-{stamp}.tar"'},
+		)
+	except Exception as e:
+		return Response(str(e), status=400, mimetype="text/plain")
+
 
 @app.route('/system/privacy', methods=["GET"])
 @authorized_personnel_only
@@ -725,129 +1120,26 @@ def privacy_status_get():
 	config = utils.load_settings(env)
 	return json_response(config.get("privacy", True))
 
+
 @app.route('/system/privacy', methods=["POST"])
 @authorized_personnel_only
 def privacy_status_set():
 	config = utils.load_settings(env)
 	config["privacy"] = (request.form.get('value') == "private")
 	utils.write_settings(config, env)
+	_STATUS_CACHE["items"] = None
+	_UPSTREAM_VER_CACHE["ts"] = 0.0
 	return "OK"
 
-# MUNIN
-
-@app.route('/munin/')
-@authorized_personnel_only
-def munin_start():
-	# Munin pages, static images, and dynamically generated images are served
-	# outside of the AJAX API. We'll start with a 'start' API that sets a cookie
-	# that subsequent requests will read for authorization. (We don't use cookies
-	# for the API to avoid CSRF vulnerabilities.)
-	response = make_response("OK")
-	response.set_cookie("session", auth_service.create_session_key(request.user_email, env, type='cookie'),
-	    max_age=60*30, secure=True, httponly=True, samesite="Strict") # 30 minute duration
-	return response
-
-def check_request_cookie_for_admin_access():
-	session = auth_service.get_session(None, request.cookies.get("session", ""), "cookie", env)
-	if not session: return False
-	privs = get_mail_user_privileges(session["email"], env)
-	if not isinstance(privs, list): return False
-	return "admin" in privs
-
-def authorized_personnel_only_via_cookie(f):
-	@wraps(f)
-	def g(*args, **kwargs):
-		if not check_request_cookie_for_admin_access():
-			return Response("Unauthorized", status=403, mimetype='text/plain', headers={})
-		return f(*args, **kwargs)
-	return g
-
-@app.route('/munin/<path:filename>')
-@authorized_personnel_only_via_cookie
-def munin_static_file(filename=""):
-	# Proxy the request to static files.
-	if filename == "": filename = "index.html"
-	return send_from_directory("/var/cache/munin/www", filename)
-
-@app.route('/munin/cgi-graph/<path:filename>')
-@authorized_personnel_only_via_cookie
-def munin_cgi(filename):
-	""" Relay munin cgi dynazoom requests
-	/usr/lib/munin/cgi/munin-cgi-graph is a perl cgi script in the munin package
-	that is responsible for generating binary png images _and_ associated HTTP
-	headers based on parameters in the requesting URL. All output is written
-	to stdout which munin_cgi splits into response headers and binary response
-	data.
-	munin-cgi-graph reads environment variables to determine
-	what it should do. It expects a path to be in the env-var PATH_INFO, and a
-	querystring to be in the env-var QUERY_STRING.
-	munin-cgi-graph has several failure modes. Some write HTTP Status headers and
-	others return nonzero exit codes.
-	Situating munin_cgi between the user-agent and munin-cgi-graph enables keeping
-	the cgi script behind mailinabox's auth mechanisms and avoids additional
-	support infrastructure like spawn-fcgi.
-	"""
-
-	COMMAND = 'su munin --preserve-environment --shell=/bin/bash -c /usr/lib/munin/cgi/munin-cgi-graph'
-	# su changes user, we use the munin user here
-	# --preserve-environment retains the environment, which is where Popen's `env` data is
-	# --shell=/bin/bash ensures the shell used is bash
-	# -c "/usr/lib/munin/cgi/munin-cgi-graph" passes the command to run as munin
-	# "%s" is a placeholder for where the request's querystring will be added
-
-	if filename == "":
-		return ("a path must be specified", 404)
-
-	query_str = request.query_string.decode("utf-8", 'ignore')
-
-	env = {'PATH_INFO': f'/{filename}/', 'REQUEST_METHOD': 'GET', 'QUERY_STRING': query_str}
-	code, binout = utils.shell('check_output',
-							   COMMAND.split(" ", 5),
-							   # Using a maxsplit of 5 keeps the last arguments together
-							   env=env,
-							   return_bytes=True,
-							   trap=True)
-
-	if code != 0:
-		# nonzero returncode indicates error
-		app.logger.error("munin_cgi: munin-cgi-graph returned nonzero exit code, %s", code)
-		return ("error processing graph image", 500)
-
-	# /usr/lib/munin/cgi/munin-cgi-graph returns both headers and binary png when successful.
-	# A double-Windows-style-newline always indicates the end of HTTP headers.
-	headers, image_bytes = binout.split(b'\r\n\r\n', 1)
-	response = make_response(image_bytes)
-	for line in headers.splitlines():
-		name, value = line.decode("utf8").split(':', 1)
-		response.headers[name] = value
-	if 'Status' in response.headers and '404' in response.headers['Status']:
-		app.logger.warning("munin_cgi: munin-cgi-graph returned 404 status code. PATH_INFO=%s", env['PATH_INFO'])
-	return response
 
 def log_failed_login(request):
-	# We need to figure out the ip to list in the message, all our calls are routed
-	# through nginx who will put the original ip in X-Forwarded-For.
-	# During setup we call the management interface directly to determine the user
-	# status. So we can't always use X-Forwarded-For because during setup that header
-	# will not be present.
 	ip = request.headers.getlist("X-Forwarded-For")[0] if request.headers.getlist("X-Forwarded-For") else request.remote_addr
-
-	# We need to add a timestamp to the log message, otherwise /dev/log will eat the "duplicate"
-	# message.
 	app.logger.warning("Mail-in-a-Box Management Daemon: Failed login attempt from ip %s - timestamp %s", ip, time.time())
 
 
-# APP
-
 if __name__ == '__main__':
 	if "DEBUG" in os.environ:
-		# Turn on Flask debugging.
 		app.debug = True
-
 	if not app.debug:
 		app.logger.addHandler(utils.create_syslog_handler())
-
-	#app.logger.info('API key: ' + auth_service.key)
-
-	# Start the application server. Listens on 127.0.0.1 (IPv4 only).
 	app.run(port=10222)

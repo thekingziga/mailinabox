@@ -69,14 +69,29 @@ def run_checks(rounded_values, env, output, pool, domains_to_check=None):
 
 def run_services_checks(env, output, pool):
 	# Check that system services are running.
+	settings = load_settings(env)
+	external_dns_mode = bool(settings.get("external_dns_mode", False))
+
 	all_running = True
 	fatal = False
-	ret = pool.starmap(check_service, ((i, service, env) for i, service in enumerate(get_services())), chunksize=1)
+	services = get_services()
+	if external_dns_mode:
+		services = [s for s in services if not (s["port"] == 53 and s["public"] is True)]
+		output.print_ok("External DNS mode is enabled (public port 53 / NSD4 check skipped).")
+
+	ret = pool.starmap(check_service, ((i, service, env) for i, service in enumerate(services)), chunksize=1)
 	for _i, running, fatal2, output2 in sorted(ret):
 		if output2 is None: continue # skip check (e.g. no port was set, e.g. no sshd)
 		all_running = all_running and running
 		fatal = fatal or fatal2
 		output2.playback(output)
+
+	# Check Radicale CalDAV/CardDAV service if installed.
+	if os.path.exists("/etc/systemd/system/radicale.service"):
+		code_rad, _ = shell('check_output', ["systemctl", "is-active", "radicale"], capture_stderr=True, trap=True)
+		if code_rad != 0:
+			output.print_error("Radicale (CalDAV/CardDAV) is not running.")
+			all_running = False
 
 	# Check fail2ban.
 	code, ret = shell('check_output', ["fail2ban-client", "status"], capture_stderr=True, trap=True)
@@ -475,9 +490,12 @@ def check_primary_hostname_dns(domain, env, output, dns_domains, dns_zonefiles):
 
 	elif ip == env['PUBLIC_IP']:
 		# The NS records are not what we expect, but the domain resolves correctly, so
-		# the user may have set up external DNS. List this discrepancy as a warning.
-		output.print_warning("""Nameserver glue records (ns1.{} and ns2.{}) should be configured at your domain name
-			registrar as having the IP address of this box ({}). They currently report addresses of {}. If you have set up External DNS, this may be OK.""".format(env['PRIMARY_HOSTNAME'], env['PRIMARY_HOSTNAME'], env['PUBLIC_IP'], ns_ips))
+		# the user may have set up external DNS.
+		if load_settings(env).get("external_dns_mode", False):
+			output.print_ok("Using External DNS mode — nameserver glue check skipped. [{} ↦ {}]".format(env['PRIMARY_HOSTNAME'], env['PUBLIC_IP']))
+		else:
+			output.print_warning("""Nameserver glue records (ns1.{} and ns2.{}) should be configured at your domain name
+				registrar as having the IP address of this box ({}). They currently report addresses of {}. If you have set up External DNS, this may be OK.""".format(env['PRIMARY_HOSTNAME'], env['PRIMARY_HOSTNAME'], env['PUBLIC_IP'], ns_ips))
 
 	else:
 		output.print_error("""Nameserver glue records are incorrect. The ns1.{} and ns2.{} nameservers must be configured at your domain name
@@ -562,6 +580,9 @@ def check_dns_zone(domain, env, output, dns_zonefiles):
 
 	if existing_ns.lower() == correct_ns.lower():
 		output.print_ok(f"Nameservers are set correctly at registrar. [{correct_ns}]")
+	elif load_settings(env).get("external_dns_mode", False):
+		output.print_ok(f"External DNS is active for this domain. [NS: {existing_ns}]")
+		probably_external_dns = True
 	elif ip == correct_ip:
 		# The domain resolves correctly, so maybe the user is using External DNS.
 		output.print_warning(f"""The nameservers set on this domain at your domain name registrar should be {correct_ns}. They are currently {existing_ns}.
@@ -634,6 +655,21 @@ def check_dns_zone_suggestions(domain, env, output, dns_zonefiles, domains_with_
 
 
 def check_dnssec(domain, env, output, dns_zonefiles, is_checking_primary=False):
+	# If external DNSSEC mode is enabled (e.g., Cloudflare DNSSEC), do not compare
+	# against local NSD signing keys because Cloudflare signs the zone with its own keys.
+	settings = load_settings(env)
+	if settings.get("external_dnssec_mode", False):
+		ds = query_dns(domain, "DS", nxdomain=None, as_list=True)
+		if ds is None or isinstance(ds, str):
+			ds = []
+		ds = [tuple(str(rr).split(" ")) for rr in ds if len(str(rr).split(" ")) == 4]
+		if len(ds) > 0:
+			output.print_ok("DNSSEC 'DS' record is active at registrar (managed externally via Cloudflare/DNS host).")
+		else:
+			if not is_checking_primary:
+				output.print_ok("External DNSSEC mode enabled (local NSD DNSSEC check suppressed; you can enable DNSSEC in Cloudflare anytime).")
+		return
+
 	# See if the domain has a DS record set at the registrar. The DS record must
 	# match one of the keys that we've used to sign the zone. It may use one of
 	# several hashing algorithms. We've pre-generated all possible valid DS
@@ -973,41 +1009,83 @@ def list_apt_updates(apt_update=True):
 	return pkgs
 
 def what_version_is_this(env):
-	# This function runs `git describe --always --abbrev=0` on the Mail-in-a-Box installation directory.
-	# Git may not be installed and Mail-in-a-Box may not have been cloned from github,
-	# so this function may raise all sorts of exceptions.
+	# Return the latest official upstream tag merged into this fork (e.g. v78),
+	# falling back to `git describe --always --abbrev=0`.
 	miab_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-	return shell("check_output", ["/usr/bin/git", "describe", "--always", "--abbrev=0"], env={"GIT_DIR": os.path.join(miab_dir, '.git')}).strip()
+	git_env = {"GIT_DIR": os.path.join(miab_dir, '.git')}
+	try:
+		tags = shell("check_output", ["/usr/bin/git", "tag", "--merged", "HEAD", "-l", "v*", "--sort=-v:refname"], env=git_env).strip().splitlines()
+		if tags and tags[0].strip():
+			return tags[0].strip()
+	except Exception:
+		pass
+	return shell("check_output", ["/usr/bin/git", "describe", "--always", "--abbrev=0"], env=git_env).strip()
+
+def get_fork_version_info(env):
+	miab_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+	git_env = {"GIT_DIR": os.path.join(miab_dir, '.git')}
+	base_tag = "Unknown"
+	commit = "unknown"
+	try:
+		base_tag = what_version_is_this(env)
+	except Exception:
+		pass
+	try:
+		commit = shell("check_output", ["/usr/bin/git", "rev-parse", "--short", "HEAD"], env=git_env).strip()
+	except Exception:
+		pass
+	return {
+		"base_version": base_tag,
+		"commit": commit,
+		"fork_repo": "https://github.com/thekingziga/mailinabox",
+	}
 
 def get_latest_miab_version():
-	# This pings https://mailinabox.email/setup.sh and extracts the tag named in
-	# the script to determine the current product version.
-    from urllib.request import urlopen, HTTPError, URLError
+	# Query official mail-in-a-box/mailinabox GitHub tags first, falling back to mailinabox.email/setup.sh.
+	from urllib.request import urlopen, Request, HTTPError, URLError
+	import json as _json
 
-    try:
-        return re.search(b'TAG=(.*)', urlopen("https://mailinabox.email/setup.sh?ping=1", timeout=5).read()).group(1).decode("utf8")
-    except (TimeoutError, HTTPError, URLError):
-        return None
+	try:
+		req = Request(
+			"https://api.github.com/repos/mail-in-a-box/mailinabox/tags?per_page=15",
+			headers={"User-Agent": "Mail-in-a-Box-Fork-Watcher/1.0"}
+		)
+		data = _json.loads(urlopen(req, timeout=5).read().decode("utf8"))
+		vtags = [t["name"] for t in data if isinstance(t, dict) and re.match(r"^v\d+", t.get("name", ""))]
+		if vtags:
+			def ver_key(v):
+				nums = [int(x) for x in re.findall(r"\d+", v)]
+				return (nums, v)
+			vtags.sort(key=ver_key, reverse=True)
+			return vtags[0]
+	except Exception:
+		pass
+
+	try:
+		m = re.search(b'TAG=(.*)', urlopen("https://mailinabox.email/setup.sh?ping=1", timeout=5).read())
+		if m:
+			return m.group(1).decode("utf8").strip()
+	except (TimeoutError, HTTPError, URLError):
+		return None
+	return None
 
 def check_miab_version(env, output):
 	config = load_settings(env)
-
-	try:
-		this_ver = what_version_is_this(env)
-	except:
-		this_ver = "Unknown"
+	fork_info = get_fork_version_info(env)
+	this_ver = fork_info["base_version"]
+	commit = fork_info["commit"]
 
 	if config.get("privacy", True):
-		output.print_warning(f"You are running version Mail-in-a-Box {this_ver}. Mail-in-a-Box version check disabled by privacy setting.")
+		output.print_warning(f"You are running Mail-in-a-Box fork {this_ver} (commit {commit}). Official upstream version check is disabled by privacy setting.")
 	else:
 		latest_ver = get_latest_miab_version()
 
 		if this_ver == latest_ver:
-			output.print_ok(f"Mail-in-a-Box is up to date. You are running version {this_ver}.")
+			output.print_ok(f"Mail-in-a-Box fork is up to date with official {latest_ver} (base {this_ver}, commit {commit}).")
 		elif latest_ver is None:
-			output.print_error(f"Latest Mail-in-a-Box version could not be determined. You are running version {this_ver}.")
+			output.print_warning(f"Latest official Mail-in-a-Box version could not be determined. Running fork base {this_ver} ({commit}).")
 		else:
-			output.print_error(f"A new version of Mail-in-a-Box is available. You are running version {this_ver}. The latest version is {latest_ver}. For upgrade instructions, see https://mailinabox.email. ")
+			output.print_error(f"A new official Mail-in-a-Box release ({latest_ver}) is available! Your fork is based on {this_ver} (commit {commit}). Merge {latest_ver} into {fork_info['fork_repo']} and re-run your bootstrap.sh to upgrade.")
 
 def run_and_output_changes(env, pool):
 	import json
