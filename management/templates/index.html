@@ -110,13 +110,68 @@
 
             .table > thead > tr > th,
             .table > tbody > tr > td,
-            .table > tbody > tr > th {
+            .table > tbody > tr > th,
+            .table-bordered,
+            .table-bordered > thead > tr > th,
+            .table-bordered > tbody > tr > th,
+            .table-bordered > tfoot > tr > th,
+            .table-bordered > thead > tr > td,
+            .table-bordered > tbody > tr > td,
+            .table-bordered > tfoot > tr > td {
               border-color: var(--border-color);
             }
             .alias-domain-hdr th,
             .domain-group-hdr th {
               background-color: var(--bg-subtle) !important;
               color: var(--text-main) !important;
+            }
+            html[data-theme="dark"] .table-hover > tbody > tr:hover,
+            html[data-theme="dark"] .table-hover > tbody > tr:hover > td,
+            html[data-theme="dark"] .table-hover > tbody > tr:hover > th {
+              background-color: rgba(25, 211, 232, 0.08) !important;
+              color: var(--text-main);
+            }
+            html[data-theme="dark"] .table-striped > tbody > tr:nth-of-type(odd) {
+              background-color: rgba(255, 255, 255, 0.025);
+            }
+            html[data-theme="dark"] .table > tbody > tr.active > td,
+            html[data-theme="dark"] .table > tbody > tr.active > th {
+              background-color: var(--bg-subtle);
+            }
+            html[data-theme="dark"] .table > tbody > tr.success > td,
+            html[data-theme="dark"] .table > tbody > tr.success > th {
+              background-color: rgba(46, 160, 67, 0.16);
+            }
+            html[data-theme="dark"] .table > tbody > tr.info > td,
+            html[data-theme="dark"] .table > tbody > tr.info > th {
+              background-color: rgba(25, 211, 232, 0.12);
+            }
+            html[data-theme="dark"] .table > tbody > tr.warning > td,
+            html[data-theme="dark"] .table > tbody > tr.warning > th {
+              background-color: rgba(240, 173, 78, 0.15);
+            }
+            html[data-theme="dark"] .table > tbody > tr.danger > td,
+            html[data-theme="dark"] .table > tbody > tr.danger > th {
+              background-color: rgba(217, 83, 79, 0.17);
+            }
+            html[data-theme="dark"] .well {
+              background-color: var(--bg-subtle);
+              border-color: var(--border-color);
+              color: var(--text-main);
+            }
+            html[data-theme="dark"] .nav-tabs {
+              border-bottom-color: var(--border-color);
+            }
+            html[data-theme="dark"] .nav-tabs > li.active > a,
+            html[data-theme="dark"] .nav-tabs > li.active > a:hover,
+            html[data-theme="dark"] .nav-tabs > li.active > a:focus {
+              background-color: var(--bg-surface);
+              color: var(--text-main);
+              border-color: var(--border-color) var(--border-color) transparent;
+            }
+            html[data-theme="dark"] .nav-tabs > li > a:hover {
+              background-color: var(--bg-subtle);
+              border-color: var(--border-color);
             }
 
             html[data-theme="dark"] input:-webkit-autofill,
