@@ -1,37 +1,74 @@
 <div>
-	<h2>Contacts &amp; Calendar Synchronization (Radicale)</h2>
+  <h2>Contacts &amp; Calendar Synchronization</h2>
 
-	<p>This box uses lightweight <strong>Radicale</strong> (CalDAV &amp; CardDAV) to synchronize your contacts and calendars across Roundcube Webmail, phones, and desktop clients &mdash; without Nextcloud overhead.</p>
+  <p>Synchronize your contacts (CardDAV) and calendars (CalDAV) across your browser, iPhone, Windows PC, and Android devices using the built-in <strong>Radicale</strong> service.</p>
 
-	<hr>
+  <div class="panel panel-info">
+    <div class="panel-heading"><strong>Your Server Credentials</strong></div>
+    <div class="panel-body" style="padding: 0;">
+      <table class="table table-condensed" style="margin: 0;">
+        <tr><th style="width: 28%;">Server / CalDAV &amp; CardDAV URL</th><td><code>https://{{hostname}}/radicale/</code></td></tr>
+        <tr><th>Server Hostname (short)</th><td><code>{{hostname}}</code></td></tr>
+        <tr><th>Security</th><td>SSL / TLS (HTTPS)</td></tr>
+        <tr><th>Username</th><td>Your full email address (e.g. <code>you@example.com</code>)</td></tr>
+        <tr><th>Password</th><td>Your mailbox password</td></tr>
+      </table>
+    </div>
+  </div>
 
-	<div class="row">
-		<div class="col-sm-6">
-			<h4>In your browser</h4>
+  <div class="row">
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><strong>iPhone, iPad &amp; macOS</strong></div>
+        <div class="panel-body">
+          <p><strong>Option 1 (Fastest &mdash; Auto Profile):</strong><br>
+          Open <a href="https://{{hostname}}/mailinabox.mobileconfig"><strong>mailinabox.mobileconfig</strong></a> in Safari on your iPhone/Mac, then go to <em>Settings &rarr; Profile Downloaded</em> to install Mail, Contacts, and Calendar automatically.</p>
+          <p style="margin-bottom: 6px;"><strong>Option 2 (Manual Setup on iPhone / iPad):</strong></p>
+          <ol style="padding-left: 18px; margin-bottom: 0;">
+            <li>Open <strong>Settings &rarr; Apps &rarr; Contacts</strong> (or <strong>Calendar</strong>) &rarr; <strong>Contacts Accounts &rarr; Add Account &rarr; Other</strong>.</li>
+            <li>Tap <strong>Add CardDAV Account</strong> (for Contacts) or <strong>Add CalDAV Account</strong> (for Calendar).</li>
+            <li>Enter Server: <code>{{hostname}}</code>, User Name: your full email address, Password: your mail password.</li>
+            <li>Tap <strong>Next</strong> &rarr; <strong>Save</strong>.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
 
-			<p>Manage contacts directly inside Roundcube Webmail (synced automatically with Radicale) or manage your collections via the Radicale web UI:</p>
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><strong>Windows (Thunderbird &amp; Outlook)</strong></div>
+        <div class="panel-body">
+          <p style="margin-bottom: 6px;"><strong>Mozilla Thunderbird (Built-in, Recommended):</strong></p>
+          <ol style="padding-left: 18px; margin-bottom: 12px;">
+            <li><strong>Contacts:</strong> Open <em>Address Book</em> &rarr; <em>New Address Book</em> &rarr; <em>Add CardDAV Address Book</em> &rarr; enter your email and Location <code>https://{{hostname}}/radicale/</code>.</li>
+            <li><strong>Calendar:</strong> Open <em>Calendar</em> &rarr; <em>New Calendar</em> &rarr; <em>On the Network</em> &rarr; enter your email and Location <code>https://{{hostname}}/radicale/</code>.</li>
+          </ol>
+          <p style="margin-bottom: 0;"><strong>Microsoft Outlook (Classic):</strong> Install the free open-source <a href="https://caldavsynchronizer.org/" target="_blank" rel="noopener">Outlook CalDav Synchronizer</a> add-in and point it to <code>https://{{hostname}}/radicale/</code> with your email &amp; password.</p>
+        </div>
+      </div>
+    </div>
+  </div>
 
-			<table class="table">
-			<thead><tr><th scope="col">For...</th> <th scope="col">Visit this URL</th></tr></thead>
-			<tr><td>Webmail &amp; Contacts</td> <td><a href="https://{{hostname}}/mail/" target="_blank" rel="noopener">https://{{hostname}}/mail/</a></td></tr>
-			<tr><td>Radicale Web UI (Calendars / Address Books)</td> <td><a href="https://{{hostname}}/radicale/" target="_blank" rel="noopener">https://{{hostname}}/radicale/</a></td></tr>
-			</table>
+  <div class="row">
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><strong>In Your Browser</strong></div>
+        <div class="panel-body">
+          <ul style="padding-left: 18px; margin-bottom: 0;">
+            <li><strong>Webmail &amp; Contacts:</strong> <a href="https://{{hostname}}/mail/" target="_blank" rel="noopener">https://{{hostname}}/mail/</a> (Roundcube syncs contacts automatically)</li>
+            <li><strong>Radicale Web UI (Calendars &amp; Address Books):</strong> <a href="https://{{hostname}}/radicale/" target="_blank" rel="noopener">https://{{hostname}}/radicale/</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
 
-			<p>Log in with your complete email address and mail password.</p>
-		</div>
-
-		<div class="col-sm-6">
-			<h4>On your phone or desktop</h4>
-
-			<p>Use any CalDAV/CardDAV client such as <strong>Apple iOS / macOS</strong> (built-in), <strong>Thunderbird</strong> (built-in), or <strong>DAVx&sup5;</strong> on Android (<a href="https://f-droid.org/packages/at.bitfire.davdroid/" target="_blank" rel="noopener">F-Droid</a> / <a href="https://play.google.com/store/apps/details?id=at.bitfire.davdroid" target="_blank" rel="noopener">Google Play</a>).</p>
-
-			<table class="table">
-			<tr><td>Account Type</td> <td>CalDAV / CardDAV</td></tr>
-			<tr><td>Server URL</td> <td><code>https://{{hostname}}/radicale/</code></td></tr>
-			<tr><td>Use SSL</td> <td>Yes</td></tr>
-			<tr><td>Username</td> <td>Your complete email address</td></tr>
-			<tr><td>Password</td> <td>Your mail password</td></tr>
-			</table>
-		</div>
-	</div>
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><strong>Android</strong></div>
+        <div class="panel-body">
+          <p style="margin-bottom: 0;">Android does not include native CardDAV/CalDAV sync out of the box. Install an open-source CardDAV/CalDAV sync adapter such as <strong>DAVx&sup5;</strong> and sign in with Base URL <code>https://{{hostname}}/radicale/</code> using your email address and password.</p>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>

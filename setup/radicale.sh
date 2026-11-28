@@ -6,15 +6,13 @@
 source setup/functions.sh
 source /etc/mailinabox.conf
 
-echo "Configuring Radicale (CalDAV/CardDAV) and removing Nextcloud..."
+echo "Configuring Radicale (CalDAV/CardDAV)..."
 
-# Safely remove Nextcloud runtime & scheduled jobs if previously installed
-# (never touches $STORAGE_ROOT/mail or user mailboxes)
-rm -f /etc/cron.d/mailinabox-nextcloud
-rm -f /etc/logrotate.d/nextcloud
-rm -rf /usr/local/lib/owncloud
-# Remove legacy Nextcloud data directory if present (user opted to drop Nextcloud)
-rm -rf "$STORAGE_ROOT/owncloud" "$STORAGE_ROOT/owncloud-backup"
+# One-time cleanup if legacy Nextcloud files still exist; skips immediately once clean
+if [ -f /etc/cron.d/mailinabox-nextcloud ] || [ -f /etc/logrotate.d/nextcloud ] || [ -d /usr/local/lib/owncloud ] || [ -d "$STORAGE_ROOT/owncloud" ] || [ -d "$STORAGE_ROOT/owncloud-backup" ]; then
+	rm -f /etc/cron.d/mailinabox-nextcloud /etc/logrotate.d/nextcloud
+	rm -rf /usr/local/lib/owncloud "$STORAGE_ROOT/owncloud" "$STORAGE_ROOT/owncloud-backup"
+fi
 
 # Keep fail2ban happy if any legacy config references nextcloud.log
 if grep -rq "nextcloud.log" /etc/fail2ban/ 2>/dev/null; then

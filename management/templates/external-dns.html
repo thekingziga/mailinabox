@@ -28,20 +28,30 @@
 
 <h2>External DNS</h2>
 
-<div class="panel panel-info">
-  <div class="panel-heading"><strong>External DNS vs Custom DNS &mdash; Which page do I use with Cloudflare?</strong></div>
-  <div class="panel-body">
-    <div class="row">
-      <div class="col-sm-6">
-        <h4 style="margin-top: 0;">External DNS (This Page)</h4>
-        <p style="margin-bottom: 6px;">Use this page when <strong>Cloudflare (or another external DNS host)</strong> is your nameserver. It lists the exact mail records (<code>A</code>, <code>MX</code>, <code>SPF</code>, <code>DKIM</code>, <code>DMARC</code>, <code>MTA-STS</code>, <code>autoconfig</code>, <code>autodiscover</code>) you must copy or import into Cloudflare.</p>
-        <p class="small text-muted" style="margin-bottom: 0;">Tip: Enable <strong>External DNS Mode</strong> &amp; <strong>External DNSSEC</strong> on the <a href="#system_status" onclick="show_panel('system_status'); return false;">Status Checks</a> page so MiaB stops complaining about port 53 (NSD4) and local DNSSEC keys.</p>
-      </div>
-      <div class="col-sm-6">
-        <h4 style="margin-top: 0;"><a href="#custom_dns" onclick="show_panel('custom_dns'); return false;">Custom DNS</a> (Other Page)</h4>
-        <p style="margin-bottom: 6px;">Normally used to add records to MiaB&rsquo;s built-in NSD4 DNS server. Even when using Cloudflare, adding a custom <code>A</code> or <code>CNAME</code> record there tells MiaB: <em>&ldquo;this website is hosted elsewhere, don&rsquo;t serve a static site or warn about it.&rdquo;</em></p>
-      </div>
-    </div>
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>External DNS vs Custom DNS</strong></div>
+  <div class="panel-body" style="padding: 0;">
+    <table class="table table-condensed" style="margin: 0;">
+      <thead>
+        <tr>
+          <th style="width: 24%;">Page</th>
+          <th style="width: 38%;">When to Use</th>
+          <th style="width: 38%;">What It Does</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>External DNS</strong></td>
+          <td>Your DNS is hosted at <strong>Cloudflare</strong> or another external DNS provider.</td>
+          <td>Lists and exports all required mail records (<code>A</code>, <code>MX</code>, <code>SPF</code>, <code>DKIM</code>, <code>DMARC</code>, <code>MTA-STS</code>, <code>autoconfig</code>, <code>autodiscover</code>) to import into your DNS host.</td>
+        </tr>
+        <tr>
+          <td><a href="/admin/dns/custom" onclick="show_panel('custom_dns'); return false;"><strong>Custom DNS</strong></a></td>
+          <td>Mail-in-a-Box itself is your nameserver (or you want to tell MiaB a website is hosted elsewhere).</td>
+          <td>Adds records to MiaB&rsquo;s built-in NSD4 DNS server. Not served publicly when Cloudflare is your nameserver.</td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 </div>
 

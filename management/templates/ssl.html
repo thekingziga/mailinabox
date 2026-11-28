@@ -49,7 +49,7 @@
       <div class="col-sm-6">
         <div class="form-group">
           <label for="ssl_default_provider">Default ACME Provider</label>
-          <select id="ssl_default_provider" class="form-control"></select>
+          <select id="ssl_default_provider" class="form-control" onchange="on_default_provider_change()"></select>
         </div>
       </div>
       <div class="col-sm-3">
@@ -161,6 +161,12 @@ function populate_provider_select($sel, includeDefaultOption) {
     });
     $sel.append($og);
   });
+}
+
+function on_default_provider_change() {
+  var selected = $('#ssl_default_provider').val();
+  $('#ssl_edit_provider').val(selected);
+  render_provider_fields();
 }
 
 function render_provider_fields() {

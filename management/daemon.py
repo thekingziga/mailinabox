@@ -817,10 +817,53 @@ def system_dashboard():
 	try:
 		now = datetime.datetime.utcnow()
 		for dom, cinfo in get_ssl_certificates(env).items():
-			exp = cinfo["certificate_object"].not_valid_after
+			cobj = cinfo["certificate_object"]
+			exp = cobj.not_valid_after_utc.replace(tzinfo=None) if hasattr(cobj, "not_valid_after_utc") else cobj.not_valid_after
 			days = (exp - now).days
 			if soonest_cert is None or days < soonest_cert["days_left"]:
 				soonest_cert = {"domain": dom, "days_left": days, "expires": exp.strftime("%Y-%m-%d")}
+	except Exception:
+		pass
+
+	# Mail traffic stats (last 24h, fast bounded tail scan of /var/log/mail.log)
+	mail_traffic = {"sent_24h": 0, "received_24h": 0, "rejected_24h": 0}
+	try:
+		mail_log = "/var/log/mail.log"
+		if os.path.isfile(mail_log):
+			cutoff = datetime.datetime.now() - datetime.timedelta(hours=24)
+			now_year = cutoff.year
+			months = {"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
+			max_bytes = 6 * 1024 * 1024
+			with open(mail_log, "rb") as f:
+				f.seek(0, os.SEEK_END)
+				size = f.tell()
+				f.seek(max(0, size - max_bytes))
+				if size > max_bytes:
+					f.readline()  # skip partial first line
+				for raw_line in f:
+					line = raw_line.decode("utf-8", "ignore")
+					parts = line.split(None, 3)
+					if len(parts) < 4:
+						continue
+					mon = months.get(parts[0])
+					if not mon:
+						continue
+					try:
+						day = int(parts[1])
+						hh, mm, ss = (int(x) for x in parts[2].split(":"))
+						ts = datetime.datetime(now_year, mon, day, hh, mm, ss)
+						if ts > datetime.datetime.now() + datetime.timedelta(days=2):
+							ts = ts.replace(year=now_year - 1)
+						if ts < cutoff:
+							continue
+					except Exception:
+						continue
+					if "postfix/smtp[" in line and "status=sent" in line:
+						mail_traffic["sent_24h"] += 1
+					elif "dovecot: lmtp(" in line and "Saved mail to" in line:
+						mail_traffic["received_24h"] += 1
+					elif "NOQUEUE: reject:" in line or "Saved mail to Spam" in line:
+						mail_traffic["rejected_24h"] += 1
 	except Exception:
 		pass
 
@@ -857,6 +900,7 @@ def system_dashboard():
 		},
 		"uptime_seconds": uptime_sec,
 		"mail_queue": queue_count,
+		"mail_traffic": mail_traffic,
 		"services": svc_states,
 		"counts": {"users": users_count, "aliases": aliases_count, "domains": domains_count},
 		"soonest_cert": soonest_cert,
@@ -1099,8 +1143,8 @@ def backup_stream_download(token):
 	if info["mode"] == "live":
 		return Response(
 			stream_with_context(stream_live_data_targz(env)),
-			mimetype="application/gzip",
-			headers={"Content-Disposition": f'attachment; filename="{host}-live-data-{stamp}.tar.gz"'},
+			mimetype="application/x-tar",
+			headers={"Content-Disposition": f'attachment; filename="{host}-live-data-{stamp}.tar"'},
 		)
 
 	try:

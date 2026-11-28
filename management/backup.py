@@ -672,11 +672,19 @@ def get_backup_job_status():
 
 
 def stream_live_data_targz(env):
-	"""Stream a decrypted .tar.gz of $STORAGE_ROOT (excluding backup/ & owncloud-backup/) directly to the client."""
+	"""Stream a decrypted .tar archive of $STORAGE_ROOT (excluding backup/) with minimal CPU/IO impact."""
 	storage_root = env["STORAGE_ROOT"]
+	# Use uncompressed tar + nice/ionice so downloading multi-GB mail archives uses
+	# almost 0% CPU and does not slow down live Postfix/Dovecot mail delivery.
 	cmd = [
+		"/usr/bin/nice",
+		"-n",
+		"19",
+		"/usr/bin/ionice",
+		"-c",
+		"3",
 		"/bin/tar",
-		"-czf",
+		"-cf",
 		"-",
 		"--warning=no-file-changed",
 		"--exclude=./backup",

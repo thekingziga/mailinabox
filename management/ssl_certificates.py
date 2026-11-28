@@ -7,6 +7,12 @@ from utils import shell, safe_domain_name, sort_domains
 import functools
 import operator
 
+def _cert_nvb(c):
+	return c.not_valid_before_utc.replace(tzinfo=None) if hasattr(c, "not_valid_before_utc") else c.not_valid_before
+
+def _cert_nva(c):
+	return c.not_valid_after_utc.replace(tzinfo=None) if hasattr(c, "not_valid_after_utc") else c.not_valid_after
+
 # SELECTING SSL CERTIFICATES FOR USE IN WEB
 
 def get_ssl_certificates(env):
@@ -97,7 +103,7 @@ def get_ssl_certificates(env):
 		#for c in cert_list: print(domain, c.not_valid_before, c.not_valid_after, "("+str(now)+")", c.issuer, c.subject, c._filename)
 		cert_list.sort(key = lambda cert : (
 			# must be valid NOW
-			cert["cert"].not_valid_before <= now <= cert["cert"].not_valid_after,
+			_cert_nvb(cert["cert"]) <= now <= _cert_nva(cert["cert"]),
 
 			# prefer one that is not self-signed
 			cert["cert"].issuer != cert["cert"].subject,
@@ -110,7 +116,7 @@ def get_ssl_certificates(env):
 
 			# prefer one with the expiration furthest into the future so
 			# that we can easily rotate to new certs as we get them
-			cert["cert"].not_valid_after,
+			_cert_nva(cert["cert"]),
 
 			###########################################################
 			# We always choose the certificate that is good for the
@@ -315,7 +321,7 @@ DNS_PROVIDERS = {
 		"mode": "hook",
 		"help": "For Domenca, Domovanje, or any SI registrar without a DNS API: add ONE CNAME at your registrar: _acme-challenge.<domain> -> <domain-with-dashes>.<delegate_zone> (hosted on Cloudflare).",
 		"fields": [
-			{"key": "delegate_zone", "label": "Cloudflare Delegate Zone", "secret": False, "placeholder": "e.g. thekingziga.com"},
+			{"key": "delegate_zone", "label": "Cloudflare Delegate Zone", "secret": False, "placeholder": "e.g. example.com"},
 			{"key": "cloudflare_api_token", "label": "Cloudflare API Token (optional, uses main CF token if blank)", "secret": True, "placeholder": "Leave blank to reuse main Cloudflare token"},
 		],
 	},
@@ -848,7 +854,7 @@ def install_cert_copy_file(fn, env):
 	_all_domains, cn = get_certificate_domains(cert)
 	path = "{}-{}-{}.pem".format(
 		safe_domain_name(cn), # common name, which should be filename safe because it is IDNA-encoded, but in case of a malformed cert make sure it's ok to use as a filename
-		cert.not_valid_after.date().isoformat().replace("-", ""), # expiration date
+		_cert_nva(cert).date().isoformat().replace("-", ""), # expiration date
 		hexlify(cert.fingerprint(hashes.SHA256())).decode("ascii")[0:8], # fingerprint prefix
 		)
 	ssl_certificate = os.path.join(os.path.join(env["STORAGE_ROOT"], 'ssl', path))
@@ -961,8 +967,10 @@ def check_certificate(domain, ssl_certificate, ssl_private_key, warn_if_expiring
 	# certificate are 'naive' and in UTC. We need to get the current time in UTC.
 	import datetime
 	now = datetime.datetime.utcnow()
-	if not(cert.not_valid_before <= now <= cert.not_valid_after):
-		return (f"The certificate has expired or is not yet valid. It is valid from {cert.not_valid_before} to {cert.not_valid_after}.", None)
+	nvb = _cert_nvb(cert)
+	nva = _cert_nva(cert)
+	if not(nvb <= now <= nva):
+		return (f"The certificate has expired or is not yet valid. It is valid from {nvb} to {nva}.", None)
 
 	# Next validate that the certificate is valid. This checks whether the certificate
 	# is self-signed, that the chain of trust makes sense, that it is signed by a CA
@@ -995,7 +1003,7 @@ def check_certificate(domain, ssl_certificate, ssl_private_key, warn_if_expiring
 	# good.
 
 	# But is it expiring soon?
-	cert_expiration_date = cert.not_valid_after
+	cert_expiration_date = _cert_nva(cert)
 	ndays = (cert_expiration_date-now).days
 	if not rounded_time or ndays <= 10:
 		# Yikes better renew soon!

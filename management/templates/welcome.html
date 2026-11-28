@@ -49,12 +49,33 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.traffic-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.traffic-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  text-align: center;
+}
+.traffic-box .t-num {
+  font-size: 20px;
+  font-weight: 700;
+}
+.traffic-box .t-lbl {
+  font-size: 11px;
+  opacity: 0.75;
+}
 </style>
 
 <div class="dash-header">
   <div>
     <h2 style="margin: 0;">Dashboard &mdash; {{hostname}}</h2>
-    <p class="text-muted small" style="margin: 4px 0 0 0;">Live system health, mail server overview, TLS status, and quick controls.</p>
+    <p class="text-muted small" style="margin: 4px 0 0 0;">Live system health, 24h mail traffic, TLS status, and quick controls.</p>
   </div>
   <div class="dash-actions">
     <a class="btn btn-primary btn-sm" href="https://{{hostname}}/mail/" target="_blank" rel="noopener">
@@ -121,10 +142,10 @@
     <div class="panel panel-default">
       <div class="panel-heading"><strong>Services &amp; Mail Overview</strong></div>
       <div class="panel-body">
-        <div id="dash-services" style="margin-bottom: 14px;">
+        <div id="dash-services" style="margin-bottom: 12px;">
           <span class="text-muted small">Loading services...</span>
         </div>
-        <table class="table table-condensed" style="margin-bottom: 0;">
+        <table class="table table-condensed" style="margin-bottom: 10px;">
           <tr><td>Mail Users</td><td style="text-align:right"><strong id="dash-users">--</strong></td></tr>
           <tr><td>Aliases</td><td style="text-align:right"><strong id="dash-aliases">--</strong></td></tr>
           <tr><td>Hosted Domains</td><td style="text-align:right"><strong id="dash-domains">--</strong></td></tr>
@@ -136,24 +157,47 @@
 
   <div class="col-md-6">
     <div class="panel panel-default">
-      <div class="panel-heading"><strong>Fork Version, Backups &amp; DNS Mode</strong></div>
+      <div class="panel-heading"><strong>Mail Traffic (Last 24h) &amp; System Info</strong></div>
       <div class="panel-body">
-        <table class="table table-condensed" style="margin-bottom: 12px;">
-          <tr><td>Installed Fork</td><td style="text-align:right"><code id="dash-version">--</code></td></tr>
+        <div class="traffic-grid" style="margin-top: 0; margin-bottom: 14px;">
+          <div class="traffic-box">
+            <div class="t-num" id="dash-mail-in">--</div>
+            <div class="t-lbl">Received (24h)</div>
+          </div>
+          <div class="traffic-box">
+            <div class="t-num" id="dash-mail-out">--</div>
+            <div class="t-lbl">Sent (24h)</div>
+          </div>
+          <div class="traffic-box">
+            <div class="t-num" id="dash-mail-rej">--</div>
+            <div class="t-lbl">Spam / Rejected</div>
+          </div>
+        </div>
+        <table class="table table-condensed" style="margin-bottom: 0;">
+          <tr><td>Installed Version</td><td style="text-align:right"><code id="dash-version">--</code></td></tr>
           <tr><td>Latest Official MiaB</td><td style="text-align:right" id="dash-upstream">--</td></tr>
           <tr><td>Backup Targets</td><td style="text-align:right" id="dash-backups">--</td></tr>
           <tr><td>External DNS / DNSSEC</td><td style="text-align:right" id="dash-dns-flags">--</td></tr>
         </table>
-        <div class="dash-actions">
-          <button class="btn btn-default btn-xs" onclick="show_panel('system_status')">Status Checks</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('tls')">TLS / Cloudflare</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('system_backup')">Backups &amp; Download</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('external_dns')">External DNS</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('users')">Users</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('aliases')">Aliases</button>
-          <button class="btn btn-default btn-xs" onclick="show_panel('mfa')">Passkeys &amp; 2FA</button>
-        </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- OWN FULL-WIDTH QUICK NAVIGATION PANEL BELOW THE TWO CARDS -->
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Quick Navigation</strong></div>
+  <div class="panel-body">
+    <div class="dash-actions">
+      <button class="btn btn-default btn-sm" onclick="show_panel('system_status')"><span class="glyphicon glyphicon-ok-circle"></span> Status Checks</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('tls')"><span class="glyphicon glyphicon-lock"></span> TLS / SSL</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('mfa')"><span class="glyphicon glyphicon-shield"></span> Passkeys &amp; 2FA</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('system_backup')"><span class="glyphicon glyphicon-hdd"></span> Backups &amp; Download</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('external_dns')"><span class="glyphicon glyphicon-globe"></span> External DNS</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('custom_dns')"><span class="glyphicon glyphicon-list-alt"></span> Custom DNS</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('users')"><span class="glyphicon glyphicon-user"></span> Users</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('aliases')"><span class="glyphicon glyphicon-transfer"></span> Aliases</button>
+      <button class="btn btn-default btn-sm" onclick="show_panel('sync_guide')"><span class="glyphicon glyphicon-calendar"></span> Contacts / Calendar</button>
     </div>
   </div>
 </div>
@@ -195,6 +239,11 @@ function show_welcome() {
     $('#dash-queue').text(d.mail_queue + ' queued');
     $('#dash-uptime').text('Uptime: ' + format_uptime(d.uptime_seconds));
 
+    var tr = d.mail_traffic || {};
+    $('#dash-mail-in').text(tr.received_24h !== undefined ? tr.received_24h : 0);
+    $('#dash-mail-out').text(tr.sent_24h !== undefined ? tr.sent_24h : 0);
+    $('#dash-mail-rej').text(tr.rejected_24h !== undefined ? tr.rejected_24h : 0);
+
     var $svcs = $('#dash-services').empty();
     Object.keys(d.services || {}).forEach(function(k) {
       var up = d.services[k];
@@ -223,7 +272,7 @@ function show_welcome() {
     }
 
     if (d.version.update_available) {
-      $('#dash-update-text').text(' Official release ' + d.version.latest_upstream + ' is out (your fork base is ' + d.version.base + '). Merge it into your fork and re-run bootstrap.sh.');
+      $('#dash-update-text').text(' Official release ' + d.version.latest_upstream + ' is out (your fork base is ' + d.version.base + ').');
       $('#dash-update-banner').show();
     } else {
       $('#dash-update-banner').hide();

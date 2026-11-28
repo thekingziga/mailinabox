@@ -113,8 +113,18 @@
             .table > tbody > tr > th {
               border-color: var(--border-color);
             }
-            .alias-domain-hdr th {
+            .alias-domain-hdr th,
+            .domain-group-hdr th {
               background-color: var(--bg-subtle) !important;
+              color: var(--text-main) !important;
+            }
+
+            html[data-theme="dark"] input:-webkit-autofill,
+            html[data-theme="dark"] input:-webkit-autofill:hover,
+            html[data-theme="dark"] input:-webkit-autofill:focus {
+              -webkit-text-fill-color: var(--text-main) !important;
+              -webkit-box-shadow: 0 0 0 1000px var(--input-bg) inset !important;
+              transition: background-color 5000s ease-in-out 0s;
             }
 
             .form-control {
@@ -209,7 +219,6 @@
               <a href="#" class="dropdown-toggle" data-toggle="dropdown">System <b class="caret"></b></a>
               <ul class="dropdown-menu">
                 <li><a href="/admin/status" onclick="show_panel('system_status'); return false;">Status Checks</a></li>
-                <li><a href="/admin/tls" onclick="show_panel('tls'); return false;">TLS (SSL) Certificates</a></li>
                 <li><a href="/admin/backups" onclick="show_panel('system_backup'); return false;">Backups &amp; Downloads</a></li>
                 <li class="divider"></li>
                 <li class="dropdown-header">DNS Management</li>
@@ -217,16 +226,20 @@
                 <li><a href="/admin/dns/custom" onclick="show_panel('custom_dns'); return false;">Custom DNS</a></li>
               </ul>
             </li>
+            <li class="dropdown if-logged-in-admin">
+              <a href="#" class="dropdown-toggle" data-toggle="dropdown">Security <b class="caret"></b></a>
+              <ul class="dropdown-menu">
+                <li><a href="/admin/mfa" onclick="show_panel('mfa'); return false;">Passkeys &amp; Two-Factor Auth</a></li>
+                <li><a href="/admin/tls" onclick="show_panel('tls'); return false;">TLS (SSL) Certificates</a></li>
+              </ul>
+            </li>
             <li><a href="/admin/mail-guide" class="if-logged-in-not-admin" onclick="show_panel('mail-guide'); return false;">Mail</a></li>
             <li class="dropdown if-logged-in-admin">
               <a href="#" class="dropdown-toggle" data-toggle="dropdown">Mail &amp; Users <b class="caret"></b></a>
               <ul class="dropdown-menu">
-                <li><a href="/admin/mail-guide" onclick="show_panel('mail-guide'); return false;">Instructions</a></li>
+                <li><a href="/admin/mail-guide" onclick="show_panel('mail-guide'); return false;">Setup Instructions</a></li>
                 <li><a href="/admin/users" onclick="show_panel('users'); return false;">Users</a></li>
                 <li><a href="/admin/aliases" onclick="show_panel('aliases'); return false;">Aliases</a></li>
-                <li class="divider"></li>
-                <li class="dropdown-header">Account Security</li>
-                <li><a href="/admin/mfa" onclick="show_panel('mfa'); return false;">Passkeys &amp; 2FA</a></li>
               </ul>
             </li>
             <li><a href="/admin/sync" class="if-logged-in" onclick="show_panel('sync_guide'); return false;">Contacts/Calendar</a></li>
@@ -257,7 +270,7 @@
 
       <hr>
       <footer class="small text-muted">
-        <p>Powered by <a href="https://github.com/thekingziga/mailinabox" target="_blank" rel="noopener">TheKingZiga Mail-in-a-Box</a>.</p>
+        <p>Mail-in-a-Box Control Panel.</p>
       </footer>
     </div>
 
