@@ -1,28 +1,47 @@
 <style>
-#external_dns_settings .heading td {
-  font-weight: bold;
-  font-size: 120%;
-  padding-top: 1.5em;
+#external_dns_settings {
+  border-collapse: collapse;
+  width: 100%;
 }
-#external_dns_settings .heading.first td {
-  border-top: none;
-  padding-top: 0;
+#external_dns_settings th,
+#external_dns_settings td {
+  border: 1px solid var(--border-color) !important;
+  vertical-align: top !important;
+  padding: 10px 12px !important;
 }
-#external_dns_settings .values td {
-  border: 0;
-  padding-top: .75em;
-  padding-bottom: 0;
+#external_dns_settings tr.heading td {
+  font-weight: 700;
+  font-size: 112%;
+  background-color: var(--bg-subtle) !important;
+  color: var(--text-main) !important;
 }
-#external_dns_settings .value {
+#external_dns_settings td.qname {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+#external_dns_settings td.rtype {
+  text-align: center;
+  width: 78px;
+}
+#external_dns_settings td.value {
   word-break: break-all;
 }
-#external_dns_settings .explanation td {
-  border: 0;
-  padding-top: .5em;
-  padding-bottom: .75em;
-  font-style: italic;
-  font-size: 95%;
-  opacity: 0.75;
+#external_dns_settings .val-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  display: block;
+}
+#external_dns_settings .val-exp {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-color);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+#external_dns_settings td.copy-col {
+  width: 74px;
+  text-align: center;
 }
 </style>
 
@@ -31,7 +50,7 @@
 <div class="panel panel-default">
   <div class="panel-heading"><strong>External DNS vs Custom DNS</strong></div>
   <div class="panel-body" style="padding: 0;">
-    <table class="table table-condensed" style="margin: 0;">
+    <table class="table table-condensed table-bordered" style="margin: 0;">
       <thead>
         <tr>
           <th style="width: 24%;">Page</th>
@@ -76,7 +95,7 @@
 
 <p class="alert alert-info" role="alert">
   <span class="glyphicon glyphicon-info-sign"></span>
-  <strong>Cloudflare Import Tip:</strong> Always keep mail-related <code>A</code> records (<code>box.*</code>, <code>mta-sts.*</code>, <code>autoconfig.*</code>, <code>autodiscover.*</code>) set to <strong>DNS only (grey cloud)</strong> in Cloudflare so SMTP, IMAP, and MTA-STS work properly. Long DKIM <code>TXT</code> records are automatically split into RFC-compliant 255-byte quoted strings in the export above.
+  <strong>Cloudflare Import Tip:</strong> Keep mail-related <code>A</code> records (<code>box.*</code>, <code>mta-sts.*</code>, <code>autoconfig.*</code>, <code>autodiscover.*</code>) set to <strong>DNS only (grey cloud)</strong> in Cloudflare so SMTP, IMAP, and MTA-STS work properly. Long DKIM <code>TXT</code> records are automatically split into RFC-compliant 255-byte strings in the export.
 </p>
 
 <h3>Recommended DNS Records</h3>
@@ -84,67 +103,81 @@
   <input type="text" id="external_dns_filter" class="form-control input-sm" placeholder="Filter records by domain, type, or value..." oninput="filter_external_dns()">
 </div>
 
-<table id="external_dns_settings" class="table">
-  <thead>
-    <tr>
-      <th scope="col">QName</th>
-      <th scope="col">Type</th>
-      <th scope="col">Value</th>
-    </tr>
-  </thead>
-  <tbody></tbody>
-</table>
+<div class="table-responsive">
+  <table id="external_dns_settings" class="table table-bordered table-hover">
+    <thead>
+      <tr>
+        <th scope="col">Name (QName)</th>
+        <th scope="col" style="text-align: center;">Type</th>
+        <th scope="col">Value &amp; Purpose</th>
+        <th scope="col" style="text-align: center;">Copy</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
 
 <script>
+function dns_type_badge_class(rtype) {
+  var t = (rtype || '').toUpperCase();
+  if (t === 'MX') return 'label-primary';
+  if (t === 'TXT') return 'label-info';
+  if (t === 'A' || t === 'AAAA') return 'label-success';
+  if (t === 'SRV' || t === 'CNAME') return 'label-warning';
+  return 'label-default';
+}
+
 function show_external_dns() {
-  api(
-    "/dns/zones",
-    "GET",
-    { },
-    function(data) {
-      var zones = $('#downloadZonefile');
-      zones.text('');
-      for (var j = 0; j < data.length; j++) {
-        zones.append($('<option/>').text(data[j]));
+  api("/dns/zones", "GET", {}, function(data) {
+    var zones = $('#downloadZonefile');
+    zones.text('');
+    for (var j = 0; j < data.length; j++) {
+      zones.append($('<option/>').text(data[j]));
+    }
+  });
+
+  $('#external_dns_settings tbody').html("<tr><td colspan='4' class='text-muted'>Loading...</td></tr>");
+  api("/dns/dump", "GET", {}, function(zones) {
+    var $tb = $('#external_dns_settings tbody').empty();
+    for (var j = 0; j < zones.length; j++) {
+      var h = $("<tr class='heading'><td colspan='4'></td></tr>");
+      h.find("td").text(zones[j][0]);
+      $tb.append(h);
+
+      var r = zones[j][1];
+      for (var i = 0; i < r.length; i++) {
+        var rec = r[i];
+        var tr = $("<tr class='values'><td class='qname'/><td class='rtype'/><td class='value'><span class='val-code'/><div class='val-exp'/></td><td class='copy-col'/></tr>");
+        tr.find('.qname').text(rec.qname);
+        tr.find('.rtype').append($('<span class="label"/>').addClass(dns_type_badge_class(rec.rtype)).text(rec.rtype));
+        tr.find('.val-code').text(rec.value);
+        if (rec.explanation) tr.find('.val-exp').text(rec.explanation);
+        else tr.find('.val-exp').remove();
+
+        (function(valText) {
+          var $btn = $("<button type='button' class='btn btn-xs btn-default'>Copy</button>");
+          $btn.click(function() {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(valText);
+              $btn.text('Copied');
+              setTimeout(function() { $btn.text('Copy'); }, 1400);
+            }
+          });
+          tr.find('.copy-col').append($btn);
+        })(rec.value);
+
+        $tb.append(tr);
       }
-    });
-
-  $('#external_dns_settings tbody').html("<tr><td colspan='3' class='text-muted'>Loading...</td></tr>");
-  api(
-    "/dns/dump",
-    "GET",
-    { },
-    function(zones) {
-      $('#external_dns_settings tbody').html("");
-      for (var j = 0; j < zones.length; j++) {
-        var h = $("<tr class='heading'><td colspan='3'></td></tr>");
-        h.find("td").text(zones[j][0]);
-        $('#external_dns_settings tbody').append(h);
-
-        var r = zones[j][1];
-        for (var i = 0; i < r.length; i++) {
-          var n = $("<tr class='values'><td class='qname'/><td class='rtype'/><td class='value'/></tr>");
-          n.find('.qname').text(r[i].qname);
-          n.find('.rtype').text(r[i].rtype);
-          n.find('.value').text(r[i].value);
-          $('#external_dns_settings tbody').append(n);
-
-          var ex = $("<tr class='explanation'><td colspan='3'/></tr>");
-          ex.find('td').text(r[i].explanation);
-          $('#external_dns_settings tbody').append(ex);
-        }
-      }
-    });
+    }
+    filter_external_dns();
+  });
 }
 
 function filter_external_dns() {
   var q = ($('#external_dns_filter').val() || '').toLowerCase().trim();
   $('#external_dns_settings tbody tr.values').each(function() {
     var $row = $(this);
-    var $exp = $row.next('tr.explanation');
-    var match = !q || $row.text().toLowerCase().indexOf(q) !== -1 || $exp.text().toLowerCase().indexOf(q) !== -1;
-    $row.toggle(match);
-    $exp.toggle(match);
+    $row.toggle(!q || $row.text().toLowerCase().indexOf(q) !== -1);
   });
 }
 
@@ -168,16 +201,11 @@ function do_download_zonefile(format) {
     : "/dns/zonefile/" + encodeURIComponent(zone);
   var filename = format === 'cloudflare' ? (zone + "-cloudflare.txt") : (zone + ".zone");
 
-  api(
-    endpoint,
-    "GET",
-    {},
-    function(data) {
-      trigger_text_download(filename, data);
-    },
-    function(err) {
-      show_modal_error("Download Zonefile (Error)", $("<pre/>").text(err));
-    });
+  api(endpoint, "GET", {}, function(data) {
+    trigger_text_download(filename, data);
+  }, function(err) {
+    show_modal_error("Download Zonefile (Error)", $("<pre/>").text(err));
+  });
 }
 
 function do_preview_zonefile(format) {
@@ -187,26 +215,21 @@ function do_preview_zonefile(format) {
     ? "/dns/zonefile/" + encodeURIComponent(zone) + "?format=cloudflare"
     : "/dns/zonefile/" + encodeURIComponent(zone);
 
-  api(
-    endpoint,
-    "GET",
-    {},
-    function(data) {
-      var wrap = $("<div/>");
-      var copyBtn = $("<button type='button' class='btn btn-xs btn-primary' style='margin-bottom: 10px;'>Copy to Clipboard</button>");
-      copyBtn.click(function() {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(data);
-          copyBtn.text("Copied!");
-          setTimeout(function() { copyBtn.text("Copy to Clipboard"); }, 1800);
-        }
-      });
-      wrap.append(copyBtn);
-      wrap.append($("<pre style='max-height: 55vh; overflow: auto;'/>").text(data));
-      show_modal_error("Cloudflare BIND Zonefile — " + zone, wrap);
-    },
-    function(err) {
-      show_modal_error("Preview Zonefile (Error)", $("<pre/>").text(err));
+  api(endpoint, "GET", {}, function(data) {
+    var wrap = $("<div/>");
+    var copyBtn = $("<button type='button' class='btn btn-xs btn-primary' style='margin-bottom: 10px;'>Copy to Clipboard</button>");
+    copyBtn.click(function() {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(data);
+        copyBtn.text("Copied!");
+        setTimeout(function() { copyBtn.text("Copy to Clipboard"); }, 1800);
+      }
     });
+    wrap.append(copyBtn);
+    wrap.append($("<pre style='max-height: 55vh; overflow: auto;'/>").text(data));
+    show_modal_error("Cloudflare BIND Zonefile — " + zone, wrap);
+  }, function(err) {
+    show_modal_error("Preview Zonefile (Error)", $("<pre/>").text(err));
+  });
 }
 </script>

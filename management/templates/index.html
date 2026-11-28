@@ -222,7 +222,7 @@
                 <li><a href="/admin/backups" onclick="show_panel('system_backup'); return false;">Backups &amp; Downloads</a></li>
                 <li class="divider"></li>
                 <li class="dropdown-header">DNS Management</li>
-                <li><a href="/admin/dns/external" onclick="show_panel('external_dns'); return false;">External DNS (Cloudflare)</a></li>
+                <li><a id="nav-external-dns-link" href="/admin/dns/external" onclick="show_panel('external_dns'); return false;">External DNS</a></li>
                 <li><a href="/admin/dns/custom" onclick="show_panel('custom_dns'); return false;">Custom DNS</a></li>
               </ul>
             </li>
@@ -270,7 +270,7 @@
 
       <hr>
       <footer class="small text-muted">
-        <p>Mail-in-a-Box Control Panel.</p>
+        <p>Powered by <a href="https://github.com/thekingziga/mailinabox" target="_blank" rel="noopener">TheKingZiga Mail-in-a-Box</a>.</p>
       </footer>
     </div>
 
@@ -441,6 +441,19 @@ function ajax_with_indicator(options, quiet) {
   return false;
 }
 
+function update_dynamic_dns_nav(providerLabel) {
+  var text = providerLabel ? ('External DNS (' + providerLabel + ')') : 'External DNS';
+  $('#nav-external-dns-link').text(text);
+}
+
+function get_auth_header() {
+  if (!api_credentials) return null;
+  var bytes = new TextEncoder().encode(api_credentials.username + ':' + api_credentials.session_key);
+  var bin = '';
+  for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return 'Basic ' + btoa(bin);
+}
+
 var api_credentials = null;
 function api(url, method, data, callback, callback_error, headers, extraOpts) {
   function utf8ToBase64(str) {
@@ -546,6 +559,9 @@ $(function() {
 
   if (api_credentials != null) {
     show_panel(get_requested_panel_from_url(), false);
+    api('/system/settings', 'GET', {}, function(r) {
+      if (r && 'default_dns_provider_label' in r) update_dynamic_dns_nav(r.default_dns_provider_label);
+    }, null, null, { quiet: true });
   } else {
     show_panel('login', true);
   }

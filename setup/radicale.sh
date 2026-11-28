@@ -40,7 +40,24 @@ if ! id -u radicale >/dev/null 2>&1; then
 fi
 
 # Create storage directory for CalDAV/CardDAV collections
-mkdir -p "$STORAGE_ROOT/radicale/collections"
+mkdir -p "$STORAGE_ROOT/radicale/collections/collection-root"
+
+# Pre-create default Contacts and Calendar collections for existing active mail users
+# so Thunderbird, iOS, and Roundcube discover them immediately on first connect.
+if [ -f "$STORAGE_ROOT/mail/users.sqlite" ] && command -v sqlite3 >/dev/null 2>&1; then
+	for email in $(sqlite3 "$STORAGE_ROOT/mail/users.sqlite" "SELECT email FROM users WHERE email != '';" 2>/dev/null); do
+		u_root="$STORAGE_ROOT/radicale/collections/collection-root/$email"
+		if [ ! -d "$u_root/contacts" ]; then
+			mkdir -p "$u_root/contacts"
+			printf '{"D:displayname": "Contacts", "tag": "VADDRESSBOOK"}\n' > "$u_root/contacts/.Radicale.props"
+		fi
+		if [ ! -d "$u_root/calendar" ]; then
+			mkdir -p "$u_root/calendar"
+			printf '{"C:supported-calendar-component-set": "VEVENT,VJOURNAL,VTODO", "D:displayname": "Calendar", "tag": "VCALENDAR"}\n' > "$u_root/calendar/.Radicale.props"
+		fi
+	done
+fi
+
 chown -R radicale:radicale "$STORAGE_ROOT/radicale"
 chmod 750 "$STORAGE_ROOT/radicale"
 chmod 750 "$STORAGE_ROOT/radicale/collections"

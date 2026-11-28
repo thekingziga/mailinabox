@@ -3,14 +3,42 @@
 
   <p>Synchronize your contacts (CardDAV) and calendars (CalDAV) across your browser, iPhone, Windows PC, and Android devices using the built-in <strong>Radicale</strong> service.</p>
 
+  <!-- ONE-CLICK INIT & VCF/ICS IMPORT -->
+  <div class="panel panel-primary">
+    <div class="panel-heading"><strong>Initialize &amp; Import Contacts / Calendar (.vcf / .ics)</strong></div>
+    <div class="panel-body">
+      <div class="row">
+        <div class="col-md-5" style="margin-bottom: 12px;">
+          <p class="small" style="margin-bottom: 8px;"><strong>First-time setup:</strong> Click below to create your default <code>Contacts</code> and <code>Calendar</code> folders so Thunderbird, iPhone, and Roundcube discover them right away.</p>
+          <button type="button" id="btn-radicale-init" class="btn btn-primary btn-sm" onclick="do_radicale_init()">
+            <span class="glyphicon glyphicon-plus-sign"></span> Create Default Contacts &amp; Calendar
+          </button>
+        </div>
+        <div class="col-md-7">
+          <p class="small" style="margin-bottom: 8px;"><strong>Import Contacts or Calendar:</strong> Upload a <code>.vcf</code> (vCard contacts) or <code>.ics</code> (iCalendar) file directly into your account:</p>
+          <form class="form-inline" onsubmit="do_radicale_import(); return false;">
+            <div class="form-group">
+              <input type="file" id="radicale-import-file" accept=".vcf,.ics,text/vcard,text/calendar" class="form-control input-sm" style="max-width: 280px;">
+            </div>
+            <button type="submit" id="btn-radicale-import" class="btn btn-success btn-sm">
+              <span class="glyphicon glyphicon-upload"></span> Import File
+            </button>
+          </form>
+        </div>
+      </div>
+      <div id="radicale-action-msg" class="alert" style="display: none; margin-top: 12px; margin-bottom: 0;"></div>
+    </div>
+  </div>
+
   <div class="panel panel-info">
     <div class="panel-heading"><strong>Your Server Credentials</strong></div>
     <div class="panel-body" style="padding: 0;">
-      <table class="table table-condensed" style="margin: 0;">
-        <tr><th style="width: 28%;">Server / CalDAV &amp; CardDAV URL</th><td><code>https://{{hostname}}/radicale/</code></td></tr>
-        <tr><th>Server Hostname (short)</th><td><code>{{hostname}}</code></td></tr>
+      <table class="table table-condensed table-bordered" style="margin: 0;">
+        <tr><th style="width: 28%;">CalDAV &amp; CardDAV Base URL</th><td><code>https://{{hostname}}/radicale/</code></td></tr>
+        <tr><th>Direct Calendar URL</th><td><code>https://{{hostname}}/radicale/&lt;your-email&gt;/calendar/</code></td></tr>
+        <tr><th>Direct Contacts URL</th><td><code>https://{{hostname}}/radicale/&lt;your-email&gt;/contacts/</code></td></tr>
         <tr><th>Security</th><td>SSL / TLS (HTTPS)</td></tr>
-        <tr><th>Username</th><td>Your full email address (e.g. <code>you@example.com</code>)</td></tr>
+        <tr><th>Username</th><td>Your full email address (e.g. <code>user@example.com</code>)</td></tr>
         <tr><th>Password</th><td>Your mailbox password</td></tr>
       </table>
     </div>
@@ -26,7 +54,7 @@
           <p style="margin-bottom: 6px;"><strong>Option 2 (Manual Setup on iPhone / iPad):</strong></p>
           <ol style="padding-left: 18px; margin-bottom: 0;">
             <li>Open <strong>Settings &rarr; Apps &rarr; Contacts</strong> (or <strong>Calendar</strong>) &rarr; <strong>Contacts Accounts &rarr; Add Account &rarr; Other</strong>.</li>
-            <li>Tap <strong>Add CardDAV Account</strong> (for Contacts) or <strong>Add CalDAV Account</strong> (for Calendar).</li>
+            <li>Tap <strong>Add CardDAV Account</strong> (Contacts) or <strong>Add CalDAV Account</strong> (Calendar).</li>
             <li>Enter Server: <code>{{hostname}}</code>, User Name: your full email address, Password: your mail password.</li>
             <li>Tap <strong>Next</strong> &rarr; <strong>Save</strong>.</li>
           </ol>
@@ -40,6 +68,7 @@
         <div class="panel-body">
           <p style="margin-bottom: 6px;"><strong>Mozilla Thunderbird (Built-in, Recommended):</strong></p>
           <ol style="padding-left: 18px; margin-bottom: 12px;">
+            <li>First click <strong>Create Default Contacts &amp; Calendar</strong> above so Thunderbird finds your collections.</li>
             <li><strong>Contacts:</strong> Open <em>Address Book</em> &rarr; <em>New Address Book</em> &rarr; <em>Add CardDAV Address Book</em> &rarr; enter your email and Location <code>https://{{hostname}}/radicale/</code>.</li>
             <li><strong>Calendar:</strong> Open <em>Calendar</em> &rarr; <em>New Calendar</em> &rarr; <em>On the Network</em> &rarr; enter your email and Location <code>https://{{hostname}}/radicale/</code>.</li>
           </ol>
@@ -55,8 +84,8 @@
         <div class="panel-heading"><strong>In Your Browser</strong></div>
         <div class="panel-body">
           <ul style="padding-left: 18px; margin-bottom: 0;">
-            <li><strong>Webmail &amp; Contacts:</strong> <a href="https://{{hostname}}/mail/" target="_blank" rel="noopener">https://{{hostname}}/mail/</a> (Roundcube syncs contacts automatically)</li>
-            <li><strong>Radicale Web UI (Calendars &amp; Address Books):</strong> <a href="https://{{hostname}}/radicale/" target="_blank" rel="noopener">https://{{hostname}}/radicale/</a></li>
+            <li><strong>Webmail &amp; Contacts:</strong> <a href="https://{{hostname}}/mail/" target="_blank" rel="noopener">https://{{hostname}}/mail/</a> (Roundcube syncs your Contacts automatically)</li>
+            <li><strong>Radicale Web UI (Manage Calendars &amp; Address Books):</strong> <a href="https://{{hostname}}/radicale/" target="_blank" rel="noopener">https://{{hostname}}/radicale/</a></li>
           </ul>
         </div>
       </div>
@@ -66,9 +95,64 @@
       <div class="panel panel-default">
         <div class="panel-heading"><strong>Android</strong></div>
         <div class="panel-body">
-          <p style="margin-bottom: 0;">Android does not include native CardDAV/CalDAV sync out of the box. Install an open-source CardDAV/CalDAV sync adapter such as <strong>DAVx&sup5;</strong> and sign in with Base URL <code>https://{{hostname}}/radicale/</code> using your email address and password.</p>
+          <p style="margin-bottom: 0;">Use any standard CalDAV/CardDAV sync client (such as <strong>DAVx&sup5;</strong>) with Base URL <code>https://{{hostname}}/radicale/</code>, your full email address, and your mailbox password.</p>
         </div>
       </div>
     </div>
   </div>
 </div>
+
+<script>
+function show_radicale_msg(kind, text) {
+  $('#radicale-action-msg').removeClass('alert-success alert-danger alert-info').addClass('alert-' + kind).text(text).show();
+}
+
+function do_radicale_init() {
+  $('#btn-radicale-init').prop('disabled', true);
+  api('/radicale/init', 'POST', {}, function(res) {
+    $('#btn-radicale-init').prop('disabled', false);
+    show_radicale_msg('success', 'Ready! Default Contacts & Calendar created for ' + res.email + '. You can now connect Thunderbird, iPhone, or import a .vcf/.ics file.');
+  }, function(err) {
+    $('#btn-radicale-init').prop('disabled', false);
+    show_radicale_msg('danger', err || 'Failed to initialize Radicale collections.');
+  });
+}
+
+function do_radicale_import() {
+  var inp = document.getElementById('radicale-import-file');
+  if (!inp || !inp.files || !inp.files.length) {
+    show_radicale_msg('danger', 'Please choose a .vcf or .ics file first.');
+    return;
+  }
+  var authHdr = (typeof get_auth_header === 'function') ? get_auth_header() : null;
+  if (!authHdr) {
+    show_radicale_msg('danger', 'Please log in again.');
+    return;
+  }
+  var fd = new FormData();
+  fd.append('file', inp.files[0]);
+
+  $('#btn-radicale-import').prop('disabled', true);
+  show_radicale_msg('info', 'Importing ' + inp.files[0].name + '...');
+
+  fetch('/admin/radicale/import', {
+    method: 'POST',
+    headers: { 'Authorization': authHdr, 'X-Requested-With': 'XMLHttpRequest' },
+    body: fd
+  }).then(function(r) {
+    return r.text().then(function(t) { return { ok: r.ok, text: t }; });
+  }).then(function(res) {
+    $('#btn-radicale-import').prop('disabled', false);
+    if (!res.ok) {
+      show_radicale_msg('danger', res.text || 'Import failed.');
+      return;
+    }
+    var data = JSON.parse(res.text);
+    inp.value = '';
+    show_radicale_msg('success', 'Imported ' + data.imported + ' item(s) into your ' + data.kind + ' collection for ' + data.email + '! Refresh Roundcube or Thunderbird to see them.');
+  }).catch(function(e) {
+    $('#btn-radicale-import').prop('disabled', false);
+    show_radicale_msg('danger', 'Import error: ' + e);
+  });
+}
+</script>

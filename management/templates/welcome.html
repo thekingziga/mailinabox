@@ -184,6 +184,29 @@
   </div>
 </div>
 
+<!-- IN-ADMIN WEB UPDATER (QUICK & FULL) -->
+<div class="panel panel-default">
+  <div class="panel-heading" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+    <strong>System Updater (One-Click Fork Updates)</strong>
+    <button type="button" id="btn-check-fork-updates" class="btn btn-xs btn-default" onclick="check_fork_updates()">
+      <span class="glyphicon glyphicon-refresh"></span> Check for Updates
+    </button>
+  </div>
+  <div class="panel-body">
+    <div id="updater-status-line" class="small text-muted">Click <strong>Check for Updates</strong> to check <code>origin/main</code> for new commits.</div>
+    <pre id="updater-commits" style="display: none; margin-top: 10px; max-height: 150px; overflow: auto; font-size: 12px;"></pre>
+    <div id="updater-buttons" style="display: none; margin-top: 12px; gap: 8px; flex-wrap: wrap;">
+      <button type="button" id="btn-quick-update" class="btn btn-primary btn-sm" onclick="apply_fork_update('quick')">
+        <span class="glyphicon glyphicon-flash"></span> Quick Update (UI / Python &mdash; ~2s)
+      </button>
+      <button type="button" id="btn-full-update" class="btn btn-warning btn-sm" onclick="apply_fork_update('full')">
+        <span class="glyphicon glyphicon-wrench"></span> Full System Upgrade (setup/start.sh)
+      </button>
+    </div>
+    <pre id="updater-live-log" style="display: none; margin-top: 12px; max-height: 240px; overflow: auto; font-size: 12px;"></pre>
+  </div>
+</div>
+
 <!-- OWN FULL-WIDTH QUICK NAVIGATION PANEL BELOW THE TWO CARDS -->
 <div class="panel panel-default">
   <div class="panel-heading"><strong>Quick Navigation</strong></div>
@@ -289,6 +312,85 @@ function show_welcome() {
       (d.flags.external_dns_mode ? 'External DNS: ON' : 'External DNS: OFF') + ' / ' +
       (d.flags.external_dnssec_mode ? 'Ext DNSSEC: ON' : 'Ext DNSSEC: OFF')
     );
+
+    if (typeof update_dynamic_dns_nav === 'function' && 'default_dns_provider_label' in d.flags) {
+      update_dynamic_dns_nav(d.flags.default_dns_provider_label);
+    }
   }, null, null, { quiet: true });
+}
+
+var updater_poll_timer = null;
+
+function check_fork_updates() {
+  $('#btn-check-fork-updates').prop('disabled', true);
+  $('#updater-status-line').text('Checking origin/main for updates...');
+  $('#updater-commits').hide();
+  $('#updater-buttons').hide();
+
+  api('/system/fork-update/check', 'GET', {}, function(r) {
+    $('#btn-check-fork-updates').prop('disabled', false);
+    if (r.error) {
+      $('#updater-status-line').html('<span class="text-danger">' + $('<div/>').text(r.error).html() + '</span>');
+      return;
+    }
+    if (r.commits_behind === 0) {
+      $('#updater-status-line').html('<span class="text-success"><strong>Up to date!</strong></span> Running <code>' + r.local_sha + '</code> (upstream base: <code>' + r.base_version + '</code>, latest official: <code>' + (r.latest_official || 'n/a') + '</code>).');
+      $('#updater-buttons').css('display', 'flex');
+    } else {
+      var rec = r.needs_full_upgrade
+        ? ' <span class="label label-warning">Full System Upgrade recommended (setup/conf changed)</span>'
+        : ' <span class="label label-info">Quick Update safe (UI/Python only)</span>';
+      $('#updater-status-line').html('<strong>' + r.commits_behind + ' new commit(s) available</strong> (<code>' + r.local_sha + '</code> &rarr; <code>' + r.remote_sha + '</code>).' + rec);
+      $('#updater-commits').text((r.commits || []).join('\n')).show();
+      $('#updater-buttons').css('display', 'flex');
+    }
+  }, function(err) {
+    $('#btn-check-fork-updates').prop('disabled', false);
+    $('#updater-status-line').html('<span class="text-danger">Update check failed: ' + $('<div/>').text(err || '').html() + '</span>');
+  }, null, { quiet: true });
+}
+
+function apply_fork_update(mode) {
+  var title = mode === 'quick' ? 'Quick Update (UI / Python)' : 'Full System Upgrade';
+  var msg = mode === 'quick'
+    ? 'Pull latest code from origin/main and restart the Mail-in-a-Box control panel (~2 seconds)? Mail services (Postfix/Dovecot) are NOT restarted.'
+    : 'Run a full system upgrade (git pull + setup/start.sh)? Recommendation: take a Proxmox VM snapshot first!';
+
+  show_modal_confirm(title, msg, mode === 'quick' ? 'Quick Update' : 'Run Full Upgrade', function() {
+    $('#btn-quick-update, #btn-full-update').prop('disabled', true);
+    $('#updater-live-log').show().text('Starting ' + mode + ' update...');
+    api('/system/fork-update/apply', 'POST', { mode: mode }, function(res) {
+      if (mode === 'quick') {
+        $('#updater-live-log').text((res.message || 'Restarting control panel...') + '\nReloading page in 3 seconds...');
+        setTimeout(function() { window.location.reload(); }, 3200);
+      } else {
+        $('#updater-live-log').text('Full upgrade started in background (detached systemd unit). Polling live log...');
+        poll_full_upgrade_status();
+      }
+    }, function(err) {
+      $('#btn-quick-update, #btn-full-update').prop('disabled', false);
+      $('#updater-live-log').text('Update failed: ' + (err || 'Unknown error'));
+    });
+  });
+}
+
+function poll_full_upgrade_status() {
+  if (updater_poll_timer) clearTimeout(updater_poll_timer);
+  api('/system/fork-update/status', 'GET', {}, function(st) {
+    if (st.log) {
+      $('#updater-live-log').text(st.log);
+      var el = document.getElementById('updater-live-log');
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+    if (st.running) {
+      updater_poll_timer = setTimeout(poll_full_upgrade_status, 2500);
+    } else {
+      $('#btn-quick-update, #btn-full-update').prop('disabled', false);
+      $('#updater-status-line').html('<span class="text-success"><strong>Full upgrade finished (state: ' + st.state + ').</strong></span> Reload the page to use the latest UI.');
+    }
+  }, function() {
+    // Mail-in-a-Box daemon restarts midway through setup/start.sh — keep polling until it returns!
+    updater_poll_timer = setTimeout(poll_full_upgrade_status, 3500);
+  }, null, { quiet: true });
 }
 </script>

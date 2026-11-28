@@ -884,6 +884,12 @@ def system_dashboard():
 		if t.get("enabled", True) and t.get("type") != "off"
 	]
 
+	# Default DNS/ACME provider short label for dynamic UI hints
+	from ssl_certificates import DNS_PROVIDERS, get_ssl_settings
+	ssl_cfg = get_ssl_settings(env)
+	def_prov = ssl_cfg.get("default_provider", "cloudflare")
+	def_prov_label = _short_provider_name(def_prov, DNS_PROVIDERS)
+
 	return json_response({
 		"hostname": env["PRIMARY_HOSTNAME"],
 		"cpu_percent": round(cpu_pct, 1),
@@ -919,13 +925,27 @@ def system_dashboard():
 		"flags": {
 			"external_dns_mode": bool(settings.get("external_dns_mode", False)),
 			"external_dnssec_mode": bool(settings.get("external_dnssec_mode", False)),
+			"default_dns_provider": def_prov,
+			"default_dns_provider_label": def_prov_label,
 		},
 	})
+
+
+def _short_provider_name(prov_key, providers_map):
+	if prov_key in {"http", "manual"}:
+		return ""
+	p = providers_map.get(prov_key, {})
+	lbl = p.get("label", prov_key)
+	# Strip trailing parenthetical like "(DNS-01)"
+	lbl = re.sub(r"\s*\([^)]*\)\s*$", "", lbl).strip()
+	lbl = lbl.replace(" DNS API", "").replace(" DNS", "")
+	return lbl
 
 
 @app.route('/system/settings', methods=['GET', 'POST'])
 @authorized_personnel_only
 def system_settings_api():
+	from ssl_certificates import DNS_PROVIDERS, get_ssl_settings
 	config = utils.load_settings(env)
 	if request.method == "POST":
 		if "external_dns_mode" in request.form:
@@ -935,9 +955,264 @@ def system_settings_api():
 		utils.write_settings(config, env)
 		_STATUS_CACHE["items"] = None
 		return json_response({"status": "ok"})
+	ssl_cfg = get_ssl_settings(env)
+	def_prov = ssl_cfg.get("default_provider", "cloudflare")
 	return json_response({
 		"external_dns_mode": bool(config.get("external_dns_mode", False)),
 		"external_dnssec_mode": bool(config.get("external_dnssec_mode", False)),
+		"default_dns_provider": def_prov,
+		"default_dns_provider_label": _short_provider_name(def_prov, DNS_PROVIDERS),
+	})
+
+
+# IN-ADMIN WEB UPDATER (Quick UI/Code Update + Full System Upgrade)
+
+def _miab_repo_dir():
+	return os.path.dirname(os.path.dirname(os.path.abspath(me)))
+
+
+@app.route('/system/fork-update/check', methods=['GET'])
+@authorized_personnel_only
+def system_fork_update_check():
+	from status_checks import get_fork_version_info, get_latest_miab_version
+	repo_dir = _miab_repo_dir()
+	try:
+		utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "fetch", "--tags", "--force", "origin", "+refs/heads/main:refs/remotes/origin/main"], capture_stderr=True, trap=True)
+		local_sha = utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "rev-parse", "--short", "HEAD"]).strip()
+		remote_sha = utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "rev-parse", "--short", "origin/main"]).strip()
+		behind_raw = utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "log", "--oneline", "HEAD..origin/main"]).strip()
+		commits = [ln for ln in behind_raw.splitlines() if ln.strip()] if behind_raw else []
+		changed_raw = utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "diff", "--name-only", "HEAD..origin/main"]).strip()
+		changed_files = [ln for ln in changed_raw.splitlines() if ln.strip()] if changed_raw else []
+		needs_full = any(f.startswith(("setup/", "conf/")) for f in changed_files)
+		fork_info = get_fork_version_info(env)
+		latest_official = get_latest_miab_version()
+		return json_response({
+			"local_sha": local_sha,
+			"remote_sha": remote_sha,
+			"commits_behind": len(commits),
+			"commits": commits[:20],
+			"changed_files": changed_files[:40],
+			"needs_full_upgrade": needs_full,
+			"base_version": fork_info["base_version"],
+			"latest_official": latest_official,
+		})
+	except Exception as e:
+		return json_response({"error": str(e)}, status=500)
+
+
+@app.route('/system/fork-update/apply', methods=['POST'])
+@authorized_personnel_only
+def system_fork_update_apply():
+	import subprocess
+	mode = request.form.get("mode", "quick")
+	if mode not in {"quick", "full"}:
+		return ("Invalid update mode.", 400)
+	repo_dir = _miab_repo_dir()
+	log_file = "/var/log/mailinabox-web-upgrade.log"
+
+	try:
+		if mode == "quick":
+			# Fetch and fast-forward/reset to origin/main, then trigger a 1-second delayed daemon restart
+			utils.shell("check_call", ["/usr/bin/git", "-C", repo_dir, "fetch", "--tags", "--force", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+			utils.shell("check_call", ["/usr/bin/git", "-C", repo_dir, "checkout", "-f", "-B", "main", "origin/main"])
+			new_sha = utils.shell("check_output", ["/usr/bin/git", "-C", repo_dir, "rev-parse", "--short", "HEAD"]).strip()
+			subprocess.Popen(
+				["/usr/bin/systemd-run", "--unit=miab-quick-restart-" + secrets.token_hex(4), "/bin/bash", "-c", "sleep 1 && systemctl restart mailinabox"],
+				stdout=subprocess.DEVNULL,
+				stderr=subprocess.DEVNULL,
+			)
+			return json_response({
+				"status": "restarting",
+				"mode": "quick",
+				"new_sha": new_sha,
+				"message": f"Updated to {new_sha}. Restarting control panel...",
+			})
+		else:
+			# Full system upgrade via detached systemd transient unit so restarting mailinabox doesn't kill it
+			code, _ = utils.shell("check_output", ["systemctl", "is-active", "miab-web-upgrade.service"], capture_stderr=True, trap=True)
+			if code == 0:
+				return json_response({"status": "running", "mode": "full", "message": "A full system upgrade is already running."})
+			utils.shell("check_output", ["systemctl", "reset-failed", "miab-web-upgrade.service"], capture_stderr=True, trap=True)
+			script = (
+				f"exec > {log_file} 2>&1; "
+				f"echo '=== Mail-in-a-Box Full Upgrade started at '$(date)' ==='; "
+				f"cd {repo_dir} && git fetch --tags --force origin +refs/heads/main:refs/remotes/origin/main && "
+				f"git checkout -f -B main origin/main && NONINTERACTIVE=1 setup/start.sh; "
+				f"rc=$?; echo '=== Upgrade finished with exit code '$rc' at '$(date)' ==='; exit $rc"
+			)
+			subprocess.Popen(
+				["/usr/bin/systemd-run", "--unit=miab-web-upgrade", "/bin/bash", "-c", script],
+				stdout=subprocess.DEVNULL,
+				stderr=subprocess.DEVNULL,
+			)
+			return json_response({
+				"status": "running",
+				"mode": "full",
+				"message": "Full system upgrade started in background.",
+			})
+	except Exception as e:
+		return (str(e), 500)
+
+
+@app.route('/system/fork-update/status', methods=['GET'])
+@authorized_personnel_only
+def system_fork_update_status():
+	log_file = "/var/log/mailinabox-web-upgrade.log"
+	code, state = utils.shell("check_output", ["systemctl", "is-active", "miab-web-upgrade.service"], capture_stderr=True, trap=True)
+	state = (state or "inactive").strip()
+	log_text = ""
+	if os.path.exists(log_file):
+		try:
+			with open(log_file, "rb") as f:
+				f.seek(0, os.SEEK_END)
+				sz = f.tell()
+				f.seek(max(0, sz - 32768))
+				log_text = f.read().decode("utf-8", "replace")
+		except Exception:
+			pass
+	return json_response({
+		"running": (code == 0 or state == "activating"),
+		"state": state,
+		"log": log_text,
+	})
+
+
+# RADICALE (CalDAV / CardDAV auto-init & VCF/ICS import)
+
+def _chown_radicale(path):
+	import pwd
+	try:
+		pw = pwd.getpwnam("radicale")
+		os.chown(path, pw.pw_uid, pw.pw_gid)
+	except Exception:
+		pass
+
+
+def _ensure_radicale_user_collections(email, env):
+	base = os.path.join(env["STORAGE_ROOT"], "radicale", "collections", "collection-root")
+	u_root = os.path.join(base, email)
+	contacts_dir = os.path.join(u_root, "contacts")
+	calendar_dir = os.path.join(u_root, "calendar")
+
+	os.makedirs(contacts_dir, exist_ok=True)
+	os.makedirs(calendar_dir, exist_ok=True)
+
+	c_props = os.path.join(contacts_dir, ".Radicale.props")
+	if not os.path.exists(c_props):
+		with open(c_props, "w", encoding="utf-8") as f:
+			json.dump({"D:displayname": "Contacts", "tag": "VADDRESSBOOK"}, f)
+			f.write("\n")
+
+	cal_props = os.path.join(calendar_dir, ".Radicale.props")
+	if not os.path.exists(cal_props):
+		with open(cal_props, "w", encoding="utf-8") as f:
+			json.dump({"C:supported-calendar-component-set": "VEVENT,VJOURNAL,VTODO", "D:displayname": "Calendar", "tag": "VCALENDAR"}, f)
+			f.write("\n")
+
+	for root_dir in (base, u_root, contacts_dir, calendar_dir):
+		_chown_radicale(root_dir)
+		with contextlib.suppress(OSError):
+			os.chmod(root_dir, 0o750)
+	for prop_f in (c_props, cal_props):
+		_chown_radicale(prop_f)
+		with contextlib.suppress(OSError):
+			os.chmod(prop_f, 0o640)
+
+	return contacts_dir, calendar_dir
+
+
+@app.route('/radicale/init', methods=['POST'])
+@authorized_personnel_only
+def radicale_init_collections():
+	target_email = (request.form.get("email") or request.user_email or "").strip()
+	if not target_email or "@" not in target_email or any(c in target_email for c in ("/", "\\", "..")):
+		return ("Invalid email address.", 400)
+	try:
+		_ensure_radicale_user_collections(target_email, env)
+		return json_response({
+			"status": "ok",
+			"email": target_email,
+			"contacts_url": f"https://{env['PRIMARY_HOSTNAME']}/radicale/{target_email}/contacts/",
+			"calendar_url": f"https://{env['PRIMARY_HOSTNAME']}/radicale/{target_email}/calendar/",
+		})
+	except Exception as e:
+		return (str(e), 500)
+
+
+@app.route('/radicale/import', methods=['POST'])
+@authorized_personnel_only
+def radicale_import_file():
+	import shutil
+	import uuid as _uuid
+	target_email = (request.form.get("email") or request.user_email or "").strip()
+	if not target_email or "@" not in target_email or any(c in target_email for c in ("/", "\\", "..")):
+		return ("Invalid email address.", 400)
+	upload = request.files.get("file")
+	if not upload:
+		return ("Please select a .vcf (Contacts) or .ics (Calendar) file.", 400)
+
+	raw_text = upload.read().decode("utf-8", "replace").replace("\r\n", "\n")
+	fname = (upload.filename or "").lower()
+	contacts_dir, calendar_dir = _ensure_radicale_user_collections(target_email, env)
+
+	imported = 0
+	kind = "contacts"
+	target_dir = contacts_dir
+	if "BEGIN:VCARD" in raw_text or fname.endswith(".vcf"):
+		kind = "contacts"
+		target_dir = contacts_dir
+		cards = re.findall(r"BEGIN:VCARD[\s\S]*?END:VCARD", raw_text)
+		for card in cards:
+			m = re.search(r"^UID(?:;[^:]*)?:(.+)$", card, re.MULTILINE | re.IGNORECASE)
+			uid = re.sub(r"[^a-zA-Z0-9._@-]", "_", m.group(1).strip())[:120] if m else _uuid.uuid4().hex
+			if not m:
+				card = card.replace("END:VCARD", f"UID:{uid}\nEND:VCARD", 1)
+			out_path = os.path.join(contacts_dir, f"{uid}.vcf")
+			with open(out_path, "w", encoding="utf-8", newline="\r\n") as f:
+				f.write(card.strip() + "\n")
+			_chown_radicale(out_path)
+			with contextlib.suppress(OSError):
+				os.chmod(out_path, 0o640)
+			imported += 1
+	elif "BEGIN:VCALENDAR" in raw_text or fname.endswith(".ics"):
+		kind = "calendar"
+		target_dir = calendar_dir
+		events = re.findall(r"BEGIN:VEVENT[\s\S]*?END:VEVENT", raw_text)
+		if events:
+			for ev in events:
+				m = re.search(r"^UID(?:;[^:]*)?:(.+)$", ev, re.MULTILINE | re.IGNORECASE)
+				uid = re.sub(r"[^a-zA-Z0-9._@-]", "_", m.group(1).strip())[:120] if m else _uuid.uuid4().hex
+				if not m:
+					ev = ev.replace("END:VEVENT", f"UID:{uid}\nEND:VEVENT", 1)
+				ics = f"BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Mail-in-a-Box//Radicale Import//EN\n{ev.strip()}\nEND:VCALENDAR\n"
+				out_path = os.path.join(calendar_dir, f"{uid}.ics")
+				with open(out_path, "w", encoding="utf-8", newline="\r\n") as f:
+					f.write(ics)
+				_chown_radicale(out_path)
+				with contextlib.suppress(OSError):
+					os.chmod(out_path, 0o640)
+				imported += 1
+		else:
+			uid = _uuid.uuid4().hex
+			out_path = os.path.join(calendar_dir, f"{uid}.ics")
+			with open(out_path, "w", encoding="utf-8", newline="\r\n") as f:
+				f.write(raw_text.strip() + "\n")
+			_chown_radicale(out_path)
+			with contextlib.suppress(OSError):
+				os.chmod(out_path, 0o640)
+			imported = 1
+	else:
+		return ("Unrecognized file format. Upload a .vcf (vCard contacts) or .ics (iCalendar) file.", 400)
+
+	# Clear Radicale's per-collection cache so clients see imported entries immediately
+	shutil.rmtree(os.path.join(target_dir, ".Radicale.cache"), ignore_errors=True)
+
+	return json_response({
+		"status": "ok",
+		"kind": kind,
+		"imported": imported,
+		"email": target_email,
 	})
 
 

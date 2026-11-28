@@ -314,6 +314,12 @@ function save_ssl_settings() {
     },
     function(res) {
       $('#ssl_settings_saved').removeClass('text-danger').addClass('text-success').text('Settings saved!').stop(true, true).show().delay(2500).fadeOut();
+      if (typeof update_dynamic_dns_nav === 'function') {
+        var selKey = $('#ssl_default_provider').val();
+        var pObj = ssl_providers_catalog[selKey];
+        var lbl = (selKey === 'http' || selKey === 'manual' || !pObj) ? '' : pObj.label.replace(/\s*\([^)]*\)\s*$/, '').replace(' DNS API', '').replace(' DNS', '');
+        update_dynamic_dns_nav(lbl);
+      }
       show_tls(true);
     },
     function(err) {
