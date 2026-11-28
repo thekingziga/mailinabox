@@ -95,6 +95,9 @@ if [ -n "$(git diff --name-only 2>/dev/null)" ] || [ -n "$(git diff --cached --n
 	git reset --hard -q
 fi
 
+# Ensure standard branch refspec exists (official MiaB single-tag clones omit refs/remotes/origin/*)
+git config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+
 # If this repo was previously shallow-cloned, unshallow it so release tags (e.g. v78) are visible
 if [ -f .git/shallow ]; then
 	git fetch --unshallow --tags origin >/dev/null 2>&1 || true
@@ -103,10 +106,10 @@ fi
 # Update repository to requested TAG or branch (including tags for version checks)
 echo "Updating Mail-in-a-Box from $SOURCE ($TAG) . . ."
 if git ls-remote --exit-code --heads origin "$TAG" >/dev/null 2>&1; then
-	git fetch --tags --force --prune origin "$TAG" || exit 1
+	git fetch --tags --force --prune origin "+refs/heads/$TAG:refs/remotes/origin/$TAG" || exit 1
 	git checkout -f -q -B "$TAG" "origin/$TAG" || exit 1
 elif git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
-	git fetch --tags --force --prune origin tag "$TAG" || exit 1
+	git fetch --tags --force --prune origin "refs/tags/$TAG:refs/tags/$TAG" || exit 1
 	git checkout -f -q "$TAG" || exit 1
 else
 	git fetch --tags --force --prune origin || exit 1
