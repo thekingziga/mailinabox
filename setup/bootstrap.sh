@@ -23,6 +23,7 @@ if [ -z "$TAG" ]; then
 	if [ "$UBUNTU_VERSION" == "Ubuntu 22.04 LTS" ]; then
 		# This machine is running Ubuntu 22.04, which is supported by
 		# Mail-in-a-Box versions 60 and later.
+		# Fork tracks upstream v78 on main.
 		TAG=main
 	elif [ "$UBUNTU_VERSION" == "Ubuntu 18.04 LTS" ]; then
 		# This machine is running Ubuntu 18.04, which is supported by
@@ -50,6 +51,11 @@ if [[ $EUID -ne 0 ]]; then
 	exit 1
 fi
 
+# Default custom fork repository URL (always set before clone or remote update).
+if [ -z "$SOURCE" ]; then
+	SOURCE=https://github.com/thekingziga/mailinabox.git
+fi
+
 # Clone the Mail-in-a-Box repository if it doesn't exist.
 if [ ! -d "$HOME/mailinabox" ]; then
 	if [ ! -f /usr/bin/git ]; then
@@ -57,10 +63,6 @@ if [ ! -d "$HOME/mailinabox" ]; then
 		apt-get -q -q update
 		DEBIAN_FRONTEND=noninteractive apt-get -q -q install -y git < /dev/null
 		echo
-	fi
-
-	if [ "$SOURCE" == "" ]; then
-		SOURCE=https://github.com/thekingziga/mailinabox.git
 	fi
 
 	echo "Downloading Mail-in-a-Box $TAG. . ."
