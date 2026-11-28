@@ -67,7 +67,7 @@ if [ ! -d "$HOME/mailinabox" ]; then
 
 	echo "Downloading Mail-in-a-Box $TAG. . ."
 	git clone \
-		-b "$TAG" --depth 1 \
+		-b "$TAG" \
 		"$SOURCE" \
 		"$HOME/mailinabox" \
 		< /dev/null 2> /dev/null
@@ -76,7 +76,7 @@ if [ ! -d "$HOME/mailinabox" ]; then
 fi
 
 # Change directory to it.
-cd "$HOME/mailinabox" || exit
+cd "$HOME/mailinabox" || exit 1
 
 # If origin points to upstream or another fork, update origin to our custom repository
 CURRENT_REMOTE=$(git config --get remote.origin.url || true)
@@ -86,17 +86,31 @@ if [[ "$CURRENT_REMOTE" != *"/thekingziga/mailinabox"* ]]; then
 	git remote add upstream https://github.com/mail-in-a-box/mailinabox.git 2>/dev/null || true
 fi
 
-# Update repository to requested TAG or branch
+# If there are locally modified files (e.g., manual Cloudflare API edits on a live server),
+# back them up to a 0600 patch file in $HOME before resetting so the upgrade never aborts.
+if [ -n "$(git diff --name-only 2>/dev/null)" ] || [ -n "$(git diff --cached --name-only 2>/dev/null)" ]; then
+	BACKUP_PATCH="$HOME/mailinabox-local-changes-$(date +%Y%m%d-%H%M%S).patch"
+	(umask 077; git diff HEAD > "$BACKUP_PATCH" 2>/dev/null || git diff > "$BACKUP_PATCH")
+	echo "Backed up local modifications to $BACKUP_PATCH (mode 600)."
+	git reset --hard -q
+fi
+
+# If this repo was previously shallow-cloned, unshallow it so release tags (e.g. v78) are visible
+if [ -f .git/shallow ]; then
+	git fetch --unshallow --tags origin >/dev/null 2>&1 || true
+fi
+
+# Update repository to requested TAG or branch (including tags for version checks)
 echo "Updating Mail-in-a-Box from $SOURCE ($TAG) . . ."
 if git ls-remote --exit-code --heads origin "$TAG" >/dev/null 2>&1; then
-	git fetch --depth 1 --force --prune origin "$TAG"
-	git checkout -q -B "$TAG" "origin/$TAG"
+	git fetch --tags --force --prune origin "$TAG" || exit 1
+	git checkout -f -q -B "$TAG" "origin/$TAG" || exit 1
 elif git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
-	git fetch --depth 1 --force --prune origin tag "$TAG"
-	git checkout -q "$TAG"
+	git fetch --tags --force --prune origin tag "$TAG" || exit 1
+	git checkout -f -q "$TAG" || exit 1
 else
-	git fetch --depth 1 --force --prune origin
-	git checkout -q "$TAG"
+	git fetch --tags --force --prune origin || exit 1
+	git checkout -f -q "$TAG" || exit 1
 fi
 echo
 
